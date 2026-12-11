@@ -1,4 +1,13 @@
-const API_BASE = '';
+const DEFAULT_REMOTE_API = 'https://trade-pulse-green.vercel.app';
+
+export function getApiBase(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (typeof window !== 'undefined' && (window as any).Capacitor?.isNativePlatform?.()) {
+    return DEFAULT_REMOTE_API;
+  }
+  return '';
+}
 
 export function getAuthToken(): string | null {
   return localStorage.getItem('tradepulse_token');
@@ -12,10 +21,20 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: init.signal ?? controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function apiRequest<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string> || {}),
+    ...((options.headers as Record<string, string>) || {}),
   };
   if (!(options.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
@@ -24,10 +43,33 @@ export async function apiRequest<T = any>(path: string, options: RequestInit = {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const url = `${getApiBase()}${path}`;
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
+
+  let res: Response | null = null;
+  let lastNetworkErr: unknown = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      res = await fetchWithTimeout(url, { ...options, headers });
+      if (attempt + 1 < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastNetworkErr = err;
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      throw new Error(err instanceof Error && err.name === 'AbortError' ? 'Request timed out. Please retry.' : 'Network connection error.');
+    }
+  }
+
+  if (!res) {
+    throw lastNetworkErr instanceof Error ? lastNetworkErr : new Error('Network connection error.');
+  }
 
   if (res.status === 401) {
     setAuthToken(null);
@@ -53,7 +95,7 @@ export async function apiRequest<T = any>(path: string, options: RequestInit = {
 
 export async function downloadWithAuth(path: string, filename: string): Promise<void> {
   const token = getAuthToken();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetchWithTimeout(`${getApiBase()}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) throw new Error(`Download failed (${res.status})`);
@@ -63,5 +105,5 @@ export async function downloadWithAuth(path: string, filename: string): Promise<
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

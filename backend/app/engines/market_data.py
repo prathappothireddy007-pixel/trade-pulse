@@ -3,6 +3,7 @@ import math
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -89,17 +90,18 @@ class MarketDataEngine:
             "reason": None if is_fresh else f"Market data is stale ({age}s old > {max_age_seconds}s limit).",
         }
 
+    def _latest_ticks_map(self, db: Session) -> dict[str, MarketTick]:
+        subq = db.query(func.max(MarketTick.id).label("max_id")).group_by(MarketTick.trading_symbol).subquery()
+        rows = db.query(MarketTick).join(subq, MarketTick.id == subq.c.max_id).all()
+        return {row.trading_symbol: row for row in rows}
+
     def load_initial_quotes_from_db(self, db: Session) -> None:
         instruments = db.query(Instrument).filter(Instrument.is_active == True).all()
+        latest_by_sym = self._latest_ticks_map(db)
         now = now_ist()
         frozen = not self.is_replay_active(now)
         for inst in instruments:
-            latest_tick = (
-                db.query(MarketTick)
-                .filter(MarketTick.trading_symbol == inst.trading_symbol)
-                .order_by(MarketTick.timestamp.desc())
-                .first()
-            )
+            latest_tick = latest_by_sym.get(inst.trading_symbol)
             if latest_tick:
                 ltp = float(latest_tick.ltp)
                 prev_close = float(latest_tick.prev_close)
@@ -174,6 +176,9 @@ class MarketDataEngine:
             Instrument.instrument_type.in_(["INDEX", "EQ"]),
         ).all()
 
+        # Fetch latest snapshot row per symbol in one query so cross-Lambda/mobile & web stay synced
+        latest_ticks_by_sym = self._latest_ticks_map(db)
+
         for idx, inst in enumerate(base_instruments):
             q = self._latest_quotes.get(inst.trading_symbol)
             if not q:
@@ -211,6 +216,15 @@ class MarketDataEngine:
                     source="HISTORICAL_REPLAY",
                     db=db,
                 )
+            snap = latest_ticks_by_sym.get(inst.trading_symbol)
+            if snap:
+                snap.ltp = Decimal(str(q["ltp"]))
+                snap.high_price = Decimal(str(q["high"]))
+                snap.low_price = Decimal(str(q["low"]))
+                snap.volume = q["volume"]
+                snap.bid_price = Decimal(str(q["bid_price"]))
+                snap.ask_price = Decimal(str(q["ask_price"]))
+                snap.timestamp = now
             updates.append((dict(q), closed_bar))
 
         option_instruments = db.query(Instrument).filter(
@@ -257,6 +271,15 @@ class MarketDataEngine:
                     source="HISTORICAL_REPLAY",
                     db=db,
                 )
+            snap = latest_ticks_by_sym.get(opt.trading_symbol)
+            if snap:
+                snap.ltp = Decimal(str(q["ltp"]))
+                snap.high_price = Decimal(str(q["high"]))
+                snap.low_price = Decimal(str(q["low"]))
+                snap.volume = q["volume"]
+                snap.bid_price = Decimal(str(q["bid_price"]))
+                snap.ask_price = Decimal(str(q["ask_price"]))
+                snap.timestamp = now
             updates.append((dict(q), closed_bar))
 
         db.commit()

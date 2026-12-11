@@ -147,3 +147,37 @@ def test_api_e2e_security_demo_isolation_passwords_preview_and_cron(db_session):
             res_l = client.post("/api/auth/login", json={"username": "alice_trader", "password": "ResetPassword789"})
             statuses.append(res_l.status_code)
         assert 429 in statuses
+
+        # 7. Capacitor mobile origins allowed via CORS
+        for cap_origin in ("https://localhost", "capacitor://localhost"):
+            preflight = client.options(
+                "/api/market/quotes",
+                headers={"Origin": cap_origin, "Access-Control-Request-Method": "GET"},
+            )
+            assert preflight.headers.get("access-control-allow-origin") == cap_origin
+
+
+def test_replay_persists_live_quote_snapshot_to_db(db_session):
+    from datetime import datetime
+    from app.core.market_hours import IST
+    from app.engines.candlestick import candlestick_engine
+    from app.models.market import MarketTick
+
+    saved_forming = dict(candlestick_engine._forming)
+    try:
+        market_data_engine.load_initial_quotes_from_db(db_session)
+        open_dt = datetime(2026, 12, 11, 10, 15, tzinfo=IST)
+        updates = market_data_engine.step_replay_ticks(db_session, now_override=open_dt)
+        assert len(updates) > 0
+        mem_ltp = market_data_engine.get_quote("NIFTY 50")["ltp"]
+        db_row = (
+            db_session.query(MarketTick)
+            .filter(MarketTick.trading_symbol == "NIFTY 50")
+            .order_by(MarketTick.id.desc())
+            .first()
+        )
+        assert db_row is not None
+        assert round(float(db_row.ltp), 2) == round(mem_ltp, 2)
+    finally:
+        candlestick_engine._forming.clear()
+        candlestick_engine._forming.update(saved_forming)

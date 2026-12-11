@@ -1,7 +1,10 @@
 import asyncio
 from datetime import datetime
 from decimal import Decimal
+import logging
 from typing import Optional
+
+logger = logging.getLogger("tradepulse.worker")
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
@@ -97,28 +100,36 @@ class BackgroundTradingWorker:
             # Check price alert rules
             active_rules = db.query(PriceAlertRule).filter(PriceAlertRule.is_active == True).all()
             for rule in active_rules:
-                q = market_data_engine.get_quote(rule.trading_symbol)
-                if not q:
-                    continue
-                ltp = Decimal(str(q["ltp"]))
-                hit = (rule.condition == "ABOVE" and ltp >= rule.target_price) or (
-                    rule.condition == "BELOW" and ltp <= rule.target_price
-                )
-                if hit:
-                    rule.is_active = False
-                    rule.triggered_at = now_ist()
-                    db.commit()
-                    await notification_engine.emit_alert(
-                        db=db,
-                        user_id=rule.user_id,
-                        category="PRICE_ALERT",
-                        severity="INFO",
-                        title=f"Price Alert: {rule.trading_symbol}",
-                        message=f"LTP ₹{ltp} moved {rule.condition} target ₹{rule.target_price}.",
-                        trading_symbol=rule.trading_symbol,
+                try:
+                    q = market_data_engine.get_quote(rule.trading_symbol)
+                    if not q:
+                        continue
+                    ltp = Decimal(str(q["ltp"]))
+                    hit = (rule.condition == "ABOVE" and ltp >= rule.target_price) or (
+                        rule.condition == "BELOW" and ltp <= rule.target_price
                     )
+                    if hit:
+                        rule.is_active = False
+                        rule.triggered_at = now_ist()
+                        db.commit()
+                        await notification_engine.emit_alert(
+                            db=db,
+                            user_id=rule.user_id,
+                            category="PRICE_ALERT",
+                            severity="INFO",
+                            title=f"Price Alert: {rule.trading_symbol}",
+                            message=f"LTP ₹{ltp} moved {rule.condition} target ₹{rule.target_price}.",
+                            trading_symbol=rule.trading_symbol,
+                        )
+                except Exception as rule_exc:
+                    db.rollback()
+                    logger.warning("Alert rule %s evaluation error: %s", rule.id, rule_exc)
 
             await bus.publish("health", {"type": "HEARTBEAT", "data": self.status_snapshot()})
+        except Exception as exc:
+            db.rollback()
+            self.last_error = str(exc)
+            logger.exception("Trading worker cycle failed: %s", exc)
         finally:
             db.close()
 

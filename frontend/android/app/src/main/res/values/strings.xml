@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TradePulse Pro</string>
+    <string name="title_activity_main">TradePulse Pro</string>
+    <string name="package_name">com.tradepulse.pro</string>
+    <string name="custom_url_scheme">com.tradepulse.pro</string>
+</resources>

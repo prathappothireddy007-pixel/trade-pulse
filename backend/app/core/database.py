@@ -37,10 +37,11 @@ def _build_engine(db_url: str):
     # PostgreSQL serverless-friendly pool configuration
     return create_engine(
         db_url,
+        connect_args={"connect_timeout": 10},
         pool_pre_ping=True,
         pool_size=3,
         max_overflow=2,
-        pool_recycle=300,
+        pool_recycle=180,
         future=True,
     )
 
@@ -73,6 +74,9 @@ def ensure_ready() -> None:
         try:
             seed_database(db)
             market_data_engine.load_initial_quotes_from_db(db)
+        except Exception:
+            db.rollback()
+            raise
         finally:
             db.close()
 
@@ -82,6 +86,9 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 

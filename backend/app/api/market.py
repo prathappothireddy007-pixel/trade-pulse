@@ -1,3 +1,4 @@
+import logging
 import os
 import time as _time
 from typing import Any, Optional
@@ -16,6 +17,7 @@ from app.models.market import Instrument, Watchlist, WatchlistItem
 from app.models.user import User
 
 router = APIRouter(prefix="/api/market", tags=["Market Data & Scanner"])
+logger = logging.getLogger("tradepulse.market")
 _last_serverless_step = 0.0
 
 
@@ -86,8 +88,15 @@ def get_quotes(symbols: Optional[str] = Query(None), db: Session = Depends(get_d
     global _last_serverless_step
     if os.getenv("VERCEL") and (_time.monotonic() - _last_serverless_step) >= 2.0:
         _last_serverless_step = _time.monotonic()
-        market_data_engine.step_replay_ticks(db)
-        order_engine.monitor_open_positions(db)
+        try:
+            if market_data_engine.is_replay_active():
+                market_data_engine.step_replay_ticks(db)
+            else:
+                market_data_engine.load_initial_quotes_from_db(db)
+            order_engine.monitor_open_positions(db)
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Serverless quote refresh skipped on transient error: %s", exc)
     all_q = market_data_engine.get_all_quotes()
     if symbols:
         wanted = {s.strip() for s in symbols.split(",") if s.strip()}

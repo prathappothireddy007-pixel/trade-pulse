@@ -1,3 +1,5 @@
+import { getApiBase } from './api';
+
 export type ConnectionMode = 'polling' | 'connected' | 'reconnecting';
 export type WSMessageHandler = (msg: { type: string; data?: any; closed_ids?: number[] }) => void;
 
@@ -24,8 +26,14 @@ export class TradePulseWebSocket {
     }
 
     this.closedManually = false;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws/stream`;
+    const apiBase = getApiBase();
+    let url: string;
+    if (apiBase) {
+      url = `${apiBase.replace(/^http/i, 'ws')}/ws/stream`;
+    } else {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url = `${proto}//${window.location.host}/ws/stream`;
+    }
     try {
       this.ws = new WebSocket(url);
       this.ws.onopen = () => {

@@ -8,5 +8,10 @@ __pycache__/
 .pytest_cache/
 node_modules/
 frontend/dist/
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/local.properties
+*.apk
 *.tsbuildinfo
 

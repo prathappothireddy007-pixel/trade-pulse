@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     # Cron protection
     CRON_SECRET: str = ""
 
-    # CORS
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    # CORS (includes Capacitor Android/iOS native WebView origins)
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://localhost,http://localhost,capacitor://localhost"
 
     # Trading Safety Defaults
     DEFAULT_TRADING_MODE: str = "PAPER"  # Always PAPER by default
