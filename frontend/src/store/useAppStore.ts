@@ -1,0 +1,216 @@
+import { create } from 'zustand';
+import { apiRequest, getAuthToken, setAuthToken } from '../services/api';
+import {
+  AlertItem,
+  MarketStatus,
+  NavPageId,
+  QuoteItem,
+  TradingMode,
+  UserInfo,
+} from '../types';
+
+interface AppState {
+  user: UserInfo | null;
+  isAuthenticated: boolean;
+  authLoading: boolean;
+  activePage: NavPageId;
+  selectedSymbol: string;
+  selectedTimeframe: string;
+  theme: 'dark' | 'light';
+  language: 'en' | 'te';
+  fontSize: 'compact' | 'normal' | 'large';
+  sidebarCollapsed: boolean;
+  mobileMenuOpen: boolean;
+  wsConnected: boolean;
+  assistantOpen: boolean;
+  notificationsOpen: boolean;
+  marketStatus: MarketStatus | null;
+  quotes: Record<string, QuoteItem>;
+  alerts: AlertItem[];
+  portfolioSummary: any | null;
+  riskConfig: any | null;
+  systemHealth: any | null;
+
+  setActivePage: (page: NavPageId) => void;
+  setSelectedSymbol: (symbol: string) => void;
+  setSelectedTimeframe: (tf: string) => void;
+  setTheme: (theme: 'dark' | 'light') => void;
+  setLanguage: (lang: 'en' | 'te') => void;
+  setFontSize: (sz: 'compact' | 'normal' | 'large') => void;
+  toggleSidebar: () => void;
+  setMobileMenuOpen: (open: boolean) => void;
+  setWsConnected: (connected: boolean) => void;
+  setAssistantOpen: (open: boolean) => void;
+  setNotificationsOpen: (open: boolean) => void;
+
+  bootstrapSession: () => Promise<void>;
+  demoLogin: () => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  register: (username: string, email: string, full_name: string, password: string) => Promise<void>;
+  logout: () => void;
+  refreshCoreData: () => Promise<void>;
+  updateQuotesBatch: (batch: QuoteItem[]) => void;
+  pushAlert: (alert: AlertItem) => void;
+  changeTradingMode: (mode: TradingMode, confirmLive?: boolean) => Promise<void>;
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+  user: null,
+  isAuthenticated: false,
+  authLoading: true,
+  activePage: 'overview',
+  selectedSymbol: 'NIFTY 50',
+  selectedTimeframe: '5m',
+  theme: 'dark',
+  language: 'en',
+  fontSize: 'normal',
+  sidebarCollapsed: false,
+  mobileMenuOpen: false,
+  wsConnected: false,
+  assistantOpen: false,
+  notificationsOpen: false,
+  marketStatus: null,
+  quotes: {},
+  alerts: [],
+  portfolioSummary: null,
+  riskConfig: null,
+  systemHealth: null,
+
+  setActivePage: (page) => set({ activePage: page, mobileMenuOpen: false }),
+  setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
+  setSelectedTimeframe: (tf) => set({ selectedTimeframe: tf }),
+  setTheme: (theme) => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('light', theme === 'light');
+    set({ theme });
+  },
+  setLanguage: (language) => set({ language }),
+  setFontSize: (fontSize) => set({ fontSize }),
+  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setMobileMenuOpen: (mobileMenuOpen) => set({ mobileMenuOpen }),
+  setWsConnected: (wsConnected) => set({ wsConnected }),
+  setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
+  setNotificationsOpen: (notificationsOpen) => set({ notificationsOpen }),
+
+  bootstrapSession: async () => {
+    const token = getAuthToken();
+    if (!token) {
+      set({ authLoading: false, isAuthenticated: false });
+      return;
+    }
+    try {
+      const user = await apiRequest<UserInfo>('/api/auth/me');
+      set({
+        user,
+        isAuthenticated: true,
+        authLoading: false,
+        theme: user.theme || 'dark',
+        language: user.language || 'en',
+      });
+      get().setTheme(user.theme || 'dark');
+      await get().refreshCoreData();
+    } catch {
+      setAuthToken(null);
+      set({ authLoading: false, isAuthenticated: false, user: null });
+    }
+  },
+
+  demoLogin: async () => {
+    const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/demo-login', {
+      method: 'POST',
+    });
+    setAuthToken(res.access_token);
+    set({
+      user: res.user,
+      isAuthenticated: true,
+      authLoading: false,
+      theme: res.user.theme || 'dark',
+      language: res.user.language || 'en',
+    });
+    get().setTheme(res.user.theme || 'dark');
+    await get().refreshCoreData();
+  },
+
+  login: async (username, password) => {
+    const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setAuthToken(res.access_token);
+    set({
+      user: res.user,
+      isAuthenticated: true,
+      authLoading: false,
+      theme: res.user.theme || 'dark',
+      language: res.user.language || 'en',
+    });
+    get().setTheme(res.user.theme || 'dark');
+    await get().refreshCoreData();
+  },
+
+  register: async (username, email, full_name, password) => {
+    const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, email, full_name, password }),
+    });
+    setAuthToken(res.access_token);
+    set({ user: res.user, isAuthenticated: true, authLoading: false });
+    await get().refreshCoreData();
+  },
+
+  logout: () => {
+    setAuthToken(null);
+    set({ user: null, isAuthenticated: false, portfolioSummary: null });
+  },
+
+  refreshCoreData: async () => {
+    try {
+      const [statusRes, quotesRes, portRes, riskRes, alertsRes, healthRes] = await Promise.all([
+        apiRequest<MarketStatus>('/api/market/status'),
+        apiRequest<{ quotes: QuoteItem[] }>('/api/market/quotes'),
+        apiRequest('/api/portfolio/summary'),
+        apiRequest('/api/risk/config'),
+        apiRequest<AlertItem[]>('/api/alerts?limit=40'),
+        apiRequest('/api/settings/health'),
+      ]);
+      const qMap: Record<string, QuoteItem> = {};
+      for (const q of quotesRes.quotes) {
+        qMap[q.trading_symbol] = q;
+      }
+      set({
+        marketStatus: statusRes,
+        quotes: { ...get().quotes, ...qMap },
+        portfolioSummary: portRes,
+        riskConfig: riskRes,
+        alerts: alertsRes,
+        systemHealth: healthRes,
+      });
+    } catch {
+      // handled per request
+    }
+  },
+
+  updateQuotesBatch: (batch) => {
+    const next = { ...get().quotes };
+    for (const q of batch) {
+      next[q.trading_symbol] = q;
+    }
+    set({ quotes: next });
+  },
+
+  pushAlert: (alert) => {
+    set((s) => ({ alerts: [alert, ...s.alerts.slice(0, 49)] }));
+  },
+
+  changeTradingMode: async (mode, confirmLive = false) => {
+    await apiRequest('/api/trading/mode', {
+      method: 'POST',
+      body: JSON.stringify({ trading_mode: mode, confirm_live_acknowledgment: confirmLive }),
+    });
+    const u = get().user;
+    if (u) {
+      set({ user: { ...u, trading_mode: mode } });
+    }
+    await get().refreshCoreData();
+  },
+}));

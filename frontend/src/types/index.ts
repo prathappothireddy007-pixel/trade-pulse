@@ -1,0 +1,176 @@
+export type NavPageId =
+  | 'overview'
+  | 'charts'
+  | 'watchlist'
+  | 'options_chain'
+  | 'scanner'
+  | 'algo'
+  | 'strategy_builder'
+  | 'paper_trading'
+  | 'backtesting'
+  | 'orders'
+  | 'positions'
+  | 'portfolio'
+  | 'risk'
+  | 'journal'
+  | 'analytics'
+  | 'alerts'
+  | 'brokers'
+  | 'settings';
+
+export type TradingMode = 'OBSERVATION' | 'SIGNAL' | 'PAPER' | 'LIVE';
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  email: string;
+  full_name: string;
+  role: string;
+  onboarding_completed: boolean;
+  trading_mode: TradingMode;
+  theme: 'dark' | 'light';
+  language: 'en' | 'te';
+}
+
+export interface MarketStatus {
+  ist_now: string;
+  ist_date: string;
+  ist_time: string;
+  status: string;
+  session_name: string;
+  is_open_for_trading: boolean;
+  is_holiday: boolean;
+  holiday_name?: string | null;
+  next_open_ist: string;
+  feed_interrupted: boolean;
+  data_provider: string;
+  is_simulated_feed: boolean;
+}
+
+export interface QuoteItem {
+  trading_symbol: string;
+  symbol: string;
+  name: string;
+  exchange: string;
+  segment: string;
+  instrument_type: string;
+  ltp: number;
+  change: number;
+  change_pct: number;
+  open: number;
+  high: number;
+  low: number;
+  prev_close: number;
+  volume: number;
+  open_interest: number;
+  oi_change: number;
+  bid_price: number;
+  ask_price: number;
+  trend: 'BULLISH' | 'BEARISH' | 'SIDEWAYS';
+  timestamp: string;
+  provider: string;
+  is_simulated: boolean;
+  freshness: string;
+}
+
+export interface CandleItem {
+  trading_symbol: string;
+  interval: string;
+  start_time: string;
+  end_time: string;
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  is_completed: boolean;
+  source: string;
+}
+
+export interface StrategyCondition {
+  id?: number;
+  group_type: 'ENTRY' | 'EXIT';
+  logic_operator: 'AND' | 'OR';
+  left_operand_json: Record<string, any>;
+  operator: string;
+  right_operand_json: Record<string, any>;
+}
+
+export interface StrategyItem {
+  id: number;
+  name: string;
+  description: string;
+  template_key?: string | null;
+  is_template: boolean;
+  is_enabled: boolean;
+  exchange: string;
+  underlying_symbol: string;
+  timeframe: string;
+  trade_direction: string;
+  evaluate_intrabar: boolean;
+  active_version: number;
+  updated_at?: string;
+  conditions: StrategyCondition[];
+  versions: { version_number: number; change_note: string; created_at?: string }[];
+}
+
+export interface PositionItem {
+  id: number;
+  trading_symbol: string;
+  underlying_symbol: string;
+  exchange: string;
+  contract_type: string;
+  side: 'LONG' | 'SHORT';
+  quantity: number;
+  entry_price: number;
+  current_price: number;
+  exit_price?: number | null;
+  stop_loss?: number | null;
+  target_price?: number | null;
+  trailing_sl_enabled: boolean;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  charges: number;
+  status: string;
+  strategy_name: string;
+  execution_mode: string;
+  is_simulated: boolean;
+  entry_reason: string;
+  exit_reason?: string | null;
+  opened_at?: string;
+  closed_at?: string;
+}
+
+export interface OrderItem {
+  id: number;
+  client_order_id: string;
+  broker_order_id?: string | null;
+  trading_symbol: string;
+  exchange: string;
+  transaction_type: 'BUY' | 'SELL';
+  intent: string;
+  order_type: string;
+  quantity: number;
+  filled_quantity: number;
+  price: number;
+  average_fill_price?: number | null;
+  status: string;
+  rejection_reason?: string | null;
+  reason: string;
+  execution_mode: string;
+  is_simulated: boolean;
+  created_at?: string;
+}
+
+export interface AlertItem {
+  id: number;
+  category: string;
+  severity: string;
+  title: string;
+  message: string;
+  trading_symbol?: string | null;
+  execution_mode: string;
+  is_read: boolean;
+  created_at?: string;
+}

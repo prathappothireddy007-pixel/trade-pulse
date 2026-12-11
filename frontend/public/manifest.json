@@ -1,0 +1,16 @@
+{
+  "name": "TradePulse Pro",
+  "short_name": "TradePulse",
+  "description": "Indian Stock Market Analysis, 5-Minute Candlestick & Automated Options Trading Platform",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

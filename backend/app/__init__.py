@@ -1,0 +1,1 @@
+"""TradePulse Pro Backend Application."""
