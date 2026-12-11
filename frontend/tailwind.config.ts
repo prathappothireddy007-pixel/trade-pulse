@@ -6,11 +6,12 @@ export default {
     extend: {
       colors: {
         terminal: {
-          bg: '#0B1120',
-          surface: '#111827',
-          card: '#161F33',
-          border: '#23304A',
-          muted: '#8B9BB4',
+          bg: 'var(--tp-bg)',
+          surface: 'var(--tp-surface)',
+          card: 'var(--tp-card)',
+          border: 'var(--tp-border)',
+          fg: 'var(--tp-fg)',
+          muted: 'var(--tp-muted)',
         },
         bull: '#10B981',
         bear: '#EF4444',

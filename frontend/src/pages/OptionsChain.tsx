@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Layers, Sparkles } from 'lucide-react';
+import { AlertTriangle, Layers, RefreshCw, Sparkles } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import { InfoTooltip } from '../components/common/InfoTooltip';
@@ -14,6 +14,7 @@ export const OptionsChain: React.FC = () => {
   const [payoff, setPayoff] = useState<any>(null);
   const [selectorRes, setSelectorRes] = useState<any>(null);
   const [orderMsg, setOrderMsg] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const loadChain = async () => {
     const url = `/api/options/chain?underlying=${encodeURIComponent(underlying)}&strikes=${strikes}&filter_type=${filterType}${
@@ -23,7 +24,6 @@ export const OptionsChain: React.FC = () => {
     setChain(res);
     if (!expiry && res.selected_expiry) setExpiry(res.selected_expiry);
 
-    // Compute sample ATM Call Buy payoff preview
     const atmRow = (res.rows || []).find((r: any) => r.is_atm);
     if (atmRow?.ce) {
       const po = await apiRequest('/api/options/payoff', {
@@ -48,6 +48,22 @@ export const OptionsChain: React.FC = () => {
   useEffect(() => {
     loadChain().catch(() => {});
   }, [underlying, expiry, filterType, strikes]);
+
+  const handleRefreshStrikes = async () => {
+    setRefreshing(true);
+    try {
+      await apiRequest('/api/options/refresh-strikes', {
+        method: 'POST',
+        body: JSON.stringify({ underlying_symbol: underlying }),
+      });
+      await loadChain();
+      setOrderMsg(`Option strikes centered on live ${underlying} spot.`);
+    } catch (err: any) {
+      setOrderMsg(err.message);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const testSmartSelector = async (optType: 'CE' | 'PE') => {
     const res = await apiRequest('/api/options/select-contract', {
@@ -87,10 +103,10 @@ export const OptionsChain: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <Layers className="w-5 h-5 text-blue-400" /> Live Options Chain & Greeks Analysis
+          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
+            <Layers className="w-5 h-5 text-blue-500" /> Live Options Chain & Greeks Analysis
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-terminal-muted">
             Theoretical Greeks computed via documented Black-Scholes-Merton model (r=6.5%) when provider Greeks are absent.
           </p>
         </div>
@@ -102,7 +118,7 @@ export const OptionsChain: React.FC = () => {
               setUnderlying(e.target.value);
               setExpiry('');
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-white font-semibold"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg font-semibold"
           >
             <option value="NIFTY 50">NIFTY 50 (NSE)</option>
             <option value="BANKNIFTY">BANKNIFTY (NSE)</option>
@@ -113,7 +129,7 @@ export const OptionsChain: React.FC = () => {
           <select
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-white"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg"
           >
             {(chain?.available_expiries || []).map((e: string) => (
               <option key={e} value={e}>
@@ -125,7 +141,7 @@ export const OptionsChain: React.FC = () => {
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-white"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg"
           >
             <option value="ALL">All Strikes</option>
             <option value="ATM">ATM Only</option>
@@ -136,114 +152,141 @@ export const OptionsChain: React.FC = () => {
           <select
             value={strikes}
             onChange={(e) => setStrikes(Number(e.target.value))}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-white"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg"
           >
             <option value={5}>±5 Strikes</option>
             <option value={8}>±8 Strikes</option>
             <option value={12}>±12 Strikes</option>
           </select>
+
+          <button
+            onClick={handleRefreshStrikes}
+            disabled={refreshing}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh strikes
+          </button>
         </div>
       </div>
 
-      {/* Analytics Strip */}
       {chain && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-          <div className="p-3 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Spot Price</div>
-            <div className="text-base font-bold font-mono text-white">₹{chain.spot_price?.toLocaleString('en-IN')}</div>
+          <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Spot Price</div>
+            <div className="text-base font-bold font-mono text-terminal-fg">₹{chain.spot_price?.toLocaleString('en-IN')}</div>
           </div>
-          <div className="p-3 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">ATM Strike</div>
-            <div className="text-base font-bold font-mono text-amber-300">{chain.atm_strike}</div>
+          <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">ATM Strike</div>
+            <div className="text-base font-bold font-mono text-amber-500">{chain.atm_strike}</div>
           </div>
-          <div className="p-3 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400 flex items-center">
+          <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted flex items-center">
               PCR (OI) <InfoTooltip text={chain.pcr_methodology} />
             </div>
-            <div className="text-base font-bold font-mono text-blue-300">{chain.pcr_oi ?? '-'}</div>
+            <div className="text-base font-bold font-mono text-blue-500">{chain.pcr_oi ?? '-'}</div>
           </div>
-          <div className="p-3 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Total Call OI</div>
-            <div className="text-base font-bold font-mono text-red-400">{chain.total_ce_oi?.toLocaleString('en-IN')}</div>
+          <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Total Call OI</div>
+            <div className="text-base font-bold font-mono text-red-500">{chain.total_ce_oi?.toLocaleString('en-IN')}</div>
           </div>
-          <div className="p-3 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Total Put OI</div>
-            <div className="text-base font-bold font-mono text-emerald-400">{chain.total_pe_oi?.toLocaleString('en-IN')}</div>
+          <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Total Put OI</div>
+            <div className="text-base font-bold font-mono text-emerald-500">{chain.total_pe_oi?.toLocaleString('en-IN')}</div>
           </div>
         </div>
       )}
 
-      {orderMsg && <div className="p-2.5 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-200">{orderMsg}</div>}
+      {chain?.strikes_are_stale && chain?.note && (
+        <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-500 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{chain.note}</span>
+          </div>
+          <button
+            onClick={handleRefreshStrikes}
+            className="px-3 py-1 rounded bg-amber-500 text-slate-950 font-semibold"
+          >
+            Refresh strikes
+          </button>
+        </div>
+      )}
 
-      {/* Option Chain Table */}
-      <div className="rounded-xl bg-[#111827] border border-[#23304A] overflow-x-auto">
+      {orderMsg && <div className="p-2.5 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-500">{orderMsg}</div>}
+
+      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
         <table className="w-full text-[11px] text-center font-mono">
-          <thead className="bg-[#161F33] text-slate-400 border-b border-[#23304A]">
+          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
             <tr>
-              <th colSpan={7} className="py-2 text-emerald-400 border-r border-[#23304A]">
+              <th colSpan={7} className="hidden md:table-cell py-2 text-emerald-500 border-r border-terminal-border">
                 CALLS (CE)
               </th>
-              <th className="py-2 text-amber-300 border-r border-[#23304A]">STRIKE</th>
-              <th colSpan={7} className="py-2 text-red-400">
+              <th colSpan={4} className="md:hidden py-2 text-emerald-500 border-r border-terminal-border">
+                CALLS
+              </th>
+              <th className="py-2 text-amber-500 border-r border-terminal-border">STRIKE</th>
+              <th colSpan={7} className="hidden md:table-cell py-2 text-red-500">
                 PUTS (PE)
               </th>
+              <th colSpan={4} className="md:hidden py-2 text-red-500">
+                PUTS
+              </th>
             </tr>
-            <tr className="border-b border-[#23304A]">
+            <tr className="border-b border-terminal-border">
               <th className="px-2 py-2">Buy</th>
               <th className="px-2 py-2">OI</th>
               <th className="px-2 py-2">Vol</th>
-              <th className="px-2 py-2">IV%</th>
-              <th className="px-2 py-2">Delta</th>
-              <th className="px-2 py-2">Theta</th>
-              <th className="px-2 py-2 border-r border-[#23304A]">LTP</th>
-              <th className="px-3 py-2 border-r border-[#23304A] text-white">Strike</th>
+              <th className="hidden md:table-cell px-2 py-2">IV%</th>
+              <th className="hidden md:table-cell px-2 py-2">Delta</th>
+              <th className="hidden md:table-cell px-2 py-2">Theta</th>
+              <th className="px-2 py-2 border-r border-terminal-border">LTP</th>
+              <th className="px-3 py-2 border-r border-terminal-border text-terminal-fg">Strike</th>
               <th className="px-2 py-2">LTP</th>
-              <th className="px-2 py-2">Theta</th>
-              <th className="px-2 py-2">Delta</th>
-              <th className="px-2 py-2">IV%</th>
+              <th className="hidden md:table-cell px-2 py-2">Theta</th>
+              <th className="hidden md:table-cell px-2 py-2">Delta</th>
+              <th className="hidden md:table-cell px-2 py-2">IV%</th>
               <th className="px-2 py-2">Vol</th>
               <th className="px-2 py-2">OI</th>
               <th className="px-2 py-2">Buy</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#23304A]/50">
+          <tbody className="divide-y divide-terminal-border/50">
             {(chain?.rows || []).map((row: any) => (
-              <tr key={row.strike_price} className={row.is_atm ? 'bg-amber-500/10' : 'hover:bg-[#161F33]/50'}>
+              <tr key={row.strike_price} className={row.is_atm ? 'bg-amber-500/15' : 'hover:bg-terminal-card/50'}>
                 <td className="px-2 py-2">
                   {row.ce && (
                     <button
                       onClick={() => quickBuyOption(row.ce)}
-                      className="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px]"
+                      className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px]"
                     >
                       Buy CE
                     </button>
                   )}
                 </td>
-                <td className="px-2 py-2 text-slate-300">{row.ce ? (row.ce.oi / 1000).toFixed(0) + 'k' : '-'}</td>
-                <td className="px-2 py-2 text-slate-400">{row.ce ? (row.ce.volume / 1000).toFixed(0) + 'k' : '-'}</td>
-                <td className="px-2 py-2 text-slate-300">{row.ce?.iv_pct ?? '-'}</td>
-                <td className="px-2 py-2 text-blue-300">{row.ce?.delta ?? '-'}</td>
-                <td className="px-2 py-2 text-slate-400">{row.ce?.theta ?? '-'}</td>
-                <td className="px-2 py-2 font-bold text-emerald-400 border-r border-[#23304A]">
+                <td className="px-2 py-2 text-terminal-muted">{row.ce ? (row.ce.oi / 1000).toFixed(0) + 'k' : '-'}</td>
+                <td className="px-2 py-2 text-terminal-muted">{row.ce ? (row.ce.volume / 1000).toFixed(0) + 'k' : '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-terminal-muted">{row.ce?.iv_pct ?? '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-blue-500">{row.ce?.delta ?? '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-terminal-muted">{row.ce?.theta ?? '-'}</td>
+                <td className="px-2 py-2 font-bold text-emerald-500 border-r border-terminal-border">
                   {row.ce ? `₹${row.ce.ltp}` : '-'}
                 </td>
 
-                <td className="px-3 py-2 font-bold text-white border-r border-[#23304A]">
+                <td className="px-3 py-2 font-bold text-terminal-fg border-r border-terminal-border">
                   {row.strike_price}
-                  {row.is_atm && <span className="ml-1 text-[9px] text-amber-400">ATM</span>}
+                  {row.is_atm && <span className="ml-1 text-[9px] text-amber-500">ATM</span>}
                 </td>
 
-                <td className="px-2 py-2 font-bold text-red-400">{row.pe ? `₹${row.pe.ltp}` : '-'}</td>
-                <td className="px-2 py-2 text-slate-400">{row.pe?.theta ?? '-'}</td>
-                <td className="px-2 py-2 text-blue-300">{row.pe?.delta ?? '-'}</td>
-                <td className="px-2 py-2 text-slate-300">{row.pe?.iv_pct ?? '-'}</td>
-                <td className="px-2 py-2 text-slate-400">{row.pe ? (row.pe.volume / 1000).toFixed(0) + 'k' : '-'}</td>
-                <td className="px-2 py-2 text-slate-300">{row.pe ? (row.pe.oi / 1000).toFixed(0) + 'k' : '-'}</td>
+                <td className="px-2 py-2 font-bold text-red-500">{row.pe ? `₹${row.pe.ltp}` : '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-terminal-muted">{row.pe?.theta ?? '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-blue-500">{row.pe?.delta ?? '-'}</td>
+                <td className="hidden md:table-cell px-2 py-2 text-terminal-muted">{row.pe?.iv_pct ?? '-'}</td>
+                <td className="px-2 py-2 text-terminal-muted">{row.pe ? (row.pe.volume / 1000).toFixed(0) + 'k' : '-'}</td>
+                <td className="px-2 py-2 text-terminal-muted">{row.pe ? (row.pe.oi / 1000).toFixed(0) + 'k' : '-'}</td>
                 <td className="px-2 py-2">
                   {row.pe && (
                     <button
                       onClick={() => quickBuyOption(row.pe)}
-                      className="px-1.5 py-0.5 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px]"
+                      className="px-1.5 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white text-[10px]"
                     >
                       Buy PE
                     </button>
@@ -255,12 +298,11 @@ export const OptionsChain: React.FC = () => {
         </table>
       </div>
 
-      {/* Bottom Panels: Smart Contract Selector & Payoff Summary */}
       <div className="grid md:grid-cols-2 gap-4">
-        <div className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-2.5 text-xs">
+        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-amber-400" /> Smart Contract Selector
+            <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-amber-500" /> Smart Contract Selector
             </h3>
             <div className="flex gap-2">
               <button onClick={() => testSmartSelector('CE')} className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold">
@@ -272,28 +314,28 @@ export const OptionsChain: React.FC = () => {
             </div>
           </div>
           {selectorRes ? (
-            <div className="p-3 rounded-lg bg-[#0B1120] border border-[#23304A] space-y-1">
-              <div className="font-semibold text-emerald-400">{selectorRes.reason}</div>
+            <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border space-y-1">
+              <div className="font-semibold text-emerald-500">{selectorRes.reason}</div>
               {selectorRes.rejected?.length > 0 && (
-                <div className="text-slate-400 mt-1">
+                <div className="text-terminal-muted mt-1">
                   Rejected {selectorRes.rejected.length} contracts (e.g. {selectorRes.rejected[0].trading_symbol}:{' '}
                   {selectorRes.rejected[0].reasons.join(', ')})
                 </div>
               )}
             </div>
           ) : (
-            <p className="text-slate-400">Click above to validate option liquidity, spread, OI, and expiry rules against the instrument master.</p>
+            <p className="text-terminal-muted">Click above to validate option liquidity, spread, OI, and expiry rules against the instrument master.</p>
           )}
         </div>
 
-        <div className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-2 text-xs">
-          <h3 className="text-sm font-semibold text-white">Payoff Analysis ({payoff?.leg || 'ATM Call'})</h3>
+        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2 text-xs">
+          <h3 className="text-sm font-semibold text-terminal-fg">Payoff Analysis ({payoff?.leg || 'ATM Call'})</h3>
           {payoff && (
             <>
               <div className="flex flex-wrap gap-4 font-mono">
-                <span>Max Loss: <strong className="text-red-400">₹{payoff.max_loss}</strong></span>
-                <span>Sim Max Profit (+8%): <strong className="text-emerald-400">₹{payoff.max_profit}</strong></span>
-                <span>Breakeven: <strong className="text-amber-300">{payoff.breakevens.join(', ') || '-'}</strong></span>
+                <span>Max Loss: <strong className="text-red-500">₹{payoff.max_loss}</strong></span>
+                <span>Sim Max Profit (+8%): <strong className="text-emerald-500">₹{payoff.max_profit}</strong></span>
+                <span>Breakeven: <strong className="text-amber-500">{payoff.breakevens.join(', ') || '-'}</strong></span>
               </div>
               <div className="h-24 flex items-end gap-0.5 pt-2">
                 {payoff.points.map((pt: any, i: number) => {

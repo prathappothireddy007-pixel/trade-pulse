@@ -26,6 +26,7 @@ export interface UserInfo {
   email: string;
   full_name: string;
   role: string;
+  is_demo?: boolean;
   onboarding_completed: boolean;
   trading_mode: TradingMode;
   theme: 'dark' | 'light';
@@ -43,6 +44,8 @@ export interface MarketStatus {
   holiday_name?: string | null;
   next_open_ist: string;
   feed_interrupted: boolean;
+  replay_active?: boolean;
+  last_tick_ist?: string | null;
   data_provider: string;
   is_simulated_feed: boolean;
 }

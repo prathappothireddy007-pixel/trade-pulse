@@ -2,16 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+html.dark {
+  --tp-bg: #0B1120;
+  --tp-surface: #111827;
+  --tp-card: #161F33;
+  --tp-border: #23304A;
+  --tp-fg: #F8FAFC;
+  --tp-muted: #8B9BB4;
+}
+
+html.light {
+  --tp-bg: #F6F8FB;
+  --tp-surface: #FFFFFF;
+  --tp-card: #EEF2F7;
+  --tp-border: #D8E0EC;
+  --tp-fg: #0F172A;
+  --tp-muted: #52627A;
+}
+
 @layer base {
   body {
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--tp-bg);
+    color: var(--tp-fg);
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom sleek scrollbars for trading terminal */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -20,16 +40,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.3);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
-}
-
-html.light body {
-  background-color: #f1f5f9;
-  color: #0f172a;
+  background: rgba(148, 163, 184, 0.5);
 }
 
 .font-scale-compact {

@@ -63,6 +63,13 @@ docker compose up --build
 ```
 Access the app at `http://localhost:3000`.
 
+### Option 4: Deploying to Vercel with PostgreSQL (Neon or Supabase)
+Vercel serverless functions do not persist local SQLite files across invocations. Configure a free pooled PostgreSQL database before deploying:
+1. Create a free PostgreSQL database in **Neon** (or via Vercel Marketplace → Neon) or **Supabase**.
+2. Copy the **pooled** connection string (e.g. `postgresql://user:pass@ep-xxx-pooler.region.aws.neon.tech/neondb?sslmode=require`).
+3. Convert the scheme prefix from `postgresql://` (or `postgres://`) to `postgresql+psycopg://...` so SQLAlchemy uses `psycopg` v3.
+4. In Vercel Dashboard open **Project Settings → Environment Variables**, add `DATABASE_URL` with the `postgresql+psycopg://...` string for both **Production** and **Preview**, then **redeploy**.
+
 ---
 
 ## Supported Brokers & Live Trading Prerequisites
@@ -85,10 +92,20 @@ TradePulse Pro ships in **Paper Trading Mode** with a built-in `SimulatedBrokerA
 ## Security Considerations
 
 - Passwords hashed with `bcrypt` (`12` rounds).
+- Required secrets (`JWT_SECRET_KEY` and `ENCRYPTION_KEY`) have no default fallback; non-development deployments fail fast at startup if missing, shorter than 48 characters, or starting with `dev-`.
 - Sensitive credentials (broker keys, Telegram bot tokens) encrypted at rest with Fernet (`cryptography`).
 - Strict backend isolation between `PAPER` and `LIVE` accounts/orders.
+- Rate limiting (`slowapi`) protects `/api/auth/login`, `/api/auth/register`, and `/api/auth/demo-login`.
 - Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`).
 - Risk Engine gate cannot be bypassed by any strategy.
+
+### Configuring Secrets on Vercel
+1. Generate strong secrets locally:
+   - `python -c "import secrets;print(secrets.token_urlsafe(64))"`
+   - `python -c "import secrets;print(secrets.token_urlsafe(48))"`
+2. Open Vercel Dashboard → **Project Settings → Environment Variables**.
+3. Add `JWT_SECRET_KEY`, `ENCRYPTION_KEY`, and `CRON_SECRET` for both **Production** and **Preview** environments.
+4. Trigger a **redeploy** so the serverless functions pick up the new secrets.
 
 ---
 

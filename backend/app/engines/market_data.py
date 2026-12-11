@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import math
 from decimal import Decimal
 from typing import Optional
@@ -6,7 +6,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.market_hours import IST, INTERVAL_MINUTES_MAP, align_candle_window, now_ist, to_ist
+from app.core.market_hours import IST, INTERVAL_MINUTES_MAP, get_market_status, now_ist, to_ist
 from app.engines.candlestick import aggregate_candles, candlestick_engine
 from app.models.market import Candle, Instrument, MarketTick
 
@@ -15,7 +15,7 @@ settings = get_settings()
 
 class MarketDataEngine:
     """
-    Market data engine with strict source labeling and freshness tracking.
+    Market data engine with strict source labeling, freshness tracking, and exchange-session freeze.
     Uses Historical Replay / Simulated Feed when live broker credentials are not connected.
     Never labels simulated prices as live exchange data.
     """
@@ -26,6 +26,7 @@ class MarketDataEngine:
         self._feed_paused: bool = False
         self._simulate_interruption: bool = False
         self._provider_name: str = "HISTORICAL_REPLAY"
+        self._last_tick_ist: Optional[datetime] = None
 
     def set_interruption(self, interrupted: bool) -> None:
         self._simulate_interruption = interrupted
@@ -35,6 +36,16 @@ class MarketDataEngine:
 
     def is_interrupted(self) -> bool:
         return self._simulate_interruption
+
+    @property
+    def last_tick_ist(self) -> Optional[str]:
+        return self._last_tick_ist.isoformat() if self._last_tick_ist else None
+
+    def is_replay_active(self, dt: Optional[datetime] = None) -> bool:
+        if self._simulate_interruption or self._feed_paused:
+            return False
+        m = get_market_status(dt)
+        return m.is_open_for_trading or m.status == "PRE_OPEN"
 
     def get_data_freshness(self, symbol: str, max_age_seconds: int = 30) -> dict:
         if self._simulate_interruption:
@@ -56,6 +67,16 @@ class MarketDataEngine:
                 "is_simulated": True,
                 "reason": "No market ticks received yet for this instrument.",
             }
+        mkt = get_market_status()
+        if not mkt.is_open_for_trading and mkt.status != "PRE_OPEN":
+            return {
+                "status": "SESSION_FROZEN",
+                "is_fresh": True,
+                "age_seconds": 0,
+                "provider": q.get("provider", self._provider_name),
+                "is_simulated": q.get("is_simulated", True),
+                "reason": None,
+            }
         ts = datetime.fromisoformat(q["timestamp"])
         age = max(0, int((now_ist() - to_ist(ts)).total_seconds()))
         is_fresh = age <= max_age_seconds
@@ -71,6 +92,7 @@ class MarketDataEngine:
     def load_initial_quotes_from_db(self, db: Session) -> None:
         instruments = db.query(Instrument).filter(Instrument.is_active == True).all()
         now = now_ist()
+        frozen = not self.is_replay_active(now)
         for inst in instruments:
             latest_tick = (
                 db.query(MarketTick)
@@ -83,6 +105,7 @@ class MarketDataEngine:
                 prev_close = float(latest_tick.prev_close)
                 change = ltp - prev_close
                 pct = (change / prev_close * 100.0) if prev_close else 0.0
+                ts_val = to_ist(latest_tick.timestamp)
                 self._latest_quotes[inst.trading_symbol] = {
                     "trading_symbol": inst.trading_symbol,
                     "symbol": inst.symbol,
@@ -105,17 +128,25 @@ class MarketDataEngine:
                     "bid_qty": latest_tick.bid_qty or inst.lot_size * 5,
                     "ask_qty": latest_tick.ask_qty or inst.lot_size * 5,
                     "trend": "BULLISH" if pct > 0.25 else ("BEARISH" if pct < -0.25 else "SIDEWAYS"),
-                    "timestamp": now.isoformat(),
+                    "timestamp": ts_val.isoformat(),
                     "provider": "HISTORICAL_REPLAY",
                     "is_simulated": True,
-                    "freshness": "FRESH",
+                    "freshness": "FROZEN" if frozen else "FRESH",
+                    "session_frozen": frozen,
                 }
+        if self._last_tick_ist is None and self._latest_quotes:
+            self._last_tick_ist = now
 
-    def step_replay_ticks(self, db: Session) -> list[tuple[dict, Optional[dict]]]:
+    def _freeze_quotes_for_closed_session(self) -> None:
+        for q in self._latest_quotes.values():
+            q["session_frozen"] = True
+            q["freshness"] = "FROZEN"
+
+    def step_replay_ticks(self, db: Session, now_override: Optional[datetime] = None) -> list[tuple[dict, Optional[dict]]]:
         """
-        Advance deterministic replay wave across active underlying & option instruments.
-        Uses deterministic harmonic curve (not random noise) so tests & replay are reproducible,
-        and explicitly flags every quote as HISTORICAL_REPLAY / is_simulated=True.
+        Advance deterministic replay wave across active underlying & option instruments
+        ONLY during open exchange sessions (or pre-open 09:00-09:08 IST without writing candles).
+        When the market is closed, generates zero ticks and marks quotes session_frozen=True.
         """
         if self._simulate_interruption or self._feed_paused:
             return []
@@ -123,27 +154,35 @@ class MarketDataEngine:
         if not self._latest_quotes:
             self.load_initial_quotes_from_db(db)
 
+        now = to_ist(now_override or now_ist())
+        mkt = get_market_status(now)
+
+        if not mkt.is_open_for_trading and mkt.status != "PRE_OPEN":
+            self._freeze_quotes_for_closed_session()
+            return []
+
+        # Treat 09:00-09:08 pre-open order collection as ticking without writing candles
+        is_pre_open_tick = mkt.status == "PRE_OPEN" and now.time() < time(9, 8)
+        write_candles = mkt.is_open_for_trading
+
         self._replay_step += 1
-        now = now_ist()
+        self._last_tick_ist = now
         updates: list[tuple[dict, Optional[dict]]] = []
 
-        # Base indices & equities move via deterministic multi-harmonic wave
         base_instruments = db.query(Instrument).filter(
             Instrument.is_active == True,
             Instrument.instrument_type.in_(["INDEX", "EQ"]),
         ).all()
 
-        underlying_moves: dict[str, float] = {}
         for idx, inst in enumerate(base_instruments):
             q = self._latest_quotes.get(inst.trading_symbol)
             if not q:
                 continue
             prev_ltp = q["ltp"]
-            # Deterministic intraday wave + slight drift
             phase = self._replay_step * 0.22 + idx * 0.9
             delta_pct = 0.0008 * math.sin(phase) + 0.0004 * math.cos(phase * 0.53)
             new_ltp = max(1.0, round(prev_ltp * (1.0 + delta_pct), 2))
-            tick_vol = int(max(50, 400 + 250 * abs(math.sin(phase * 1.7))))
+            tick_vol = 0 if is_pre_open_tick else int(max(50, 400 + 250 * abs(math.sin(phase * 1.7))))
             q["ltp"] = new_ltp
             q["high"] = max(q["high"], new_ltp)
             q["low"] = min(q["low"], new_ltp)
@@ -159,21 +198,21 @@ class MarketDataEngine:
             q["provider"] = "HISTORICAL_REPLAY"
             q["is_simulated"] = True
             q["freshness"] = "FRESH"
+            q["session_frozen"] = False
 
-            underlying_moves[inst.symbol] = delta_pct
-
-            _, closed_bar = candlestick_engine.process_tick(
-                trading_symbol=inst.trading_symbol,
-                price=Decimal(str(new_ltp)),
-                tick_time=now,
-                tick_volume=tick_vol,
-                interval="5m",
-                source="HISTORICAL_REPLAY",
-                db=db,
-            )
+            closed_bar = None
+            if write_candles:
+                _, closed_bar = candlestick_engine.process_tick(
+                    trading_symbol=inst.trading_symbol,
+                    price=Decimal(str(new_ltp)),
+                    tick_time=now,
+                    tick_volume=tick_vol,
+                    interval="5m",
+                    source="HISTORICAL_REPLAY",
+                    db=db,
+                )
             updates.append((dict(q), closed_bar))
 
-        # Update option premiums coherently with underlying moves (Delta approximation + time decay)
         option_instruments = db.query(Instrument).filter(
             Instrument.is_active == True,
             Instrument.instrument_type.in_(["CE", "PE"]),
@@ -185,12 +224,11 @@ class MarketDataEngine:
                 continue
             spot = u_q["ltp"]
             strike = float(opt.strike_price or spot)
-            # Intrinsic + smoothed time value
             intrinsic = max(0.0, spot - strike) if opt.instrument_type == "CE" else max(0.0, strike - spot)
             moneyness = abs(spot - strike) / max(spot, 1.0)
             time_val = max(4.0, (spot * 0.0085) * math.exp(-moneyness * 28.0))
             new_prem = max(0.5, round(intrinsic + time_val, 2))
-            tick_vol = int(max(opt.lot_size, opt.lot_size * (10 + int(8 * abs(math.sin(self._replay_step * 0.3))))))
+            tick_vol = 0 if is_pre_open_tick else int(max(opt.lot_size, opt.lot_size * (10 + int(8 * abs(math.sin(self._replay_step * 0.3))))))
             q["ltp"] = new_prem
             q["high"] = max(q["high"], new_prem)
             q["low"] = min(q["low"], new_prem)
@@ -206,16 +244,19 @@ class MarketDataEngine:
             q["provider"] = "HISTORICAL_REPLAY"
             q["is_simulated"] = True
             q["freshness"] = "FRESH"
+            q["session_frozen"] = False
 
-            _, closed_bar = candlestick_engine.process_tick(
-                trading_symbol=opt.trading_symbol,
-                price=Decimal(str(new_prem)),
-                tick_time=now,
-                tick_volume=tick_vol,
-                interval="5m",
-                source="HISTORICAL_REPLAY",
-                db=db,
-            )
+            closed_bar = None
+            if write_candles:
+                _, closed_bar = candlestick_engine.process_tick(
+                    trading_symbol=opt.trading_symbol,
+                    price=Decimal(str(new_prem)),
+                    tick_time=now,
+                    tick_volume=tick_vol,
+                    interval="5m",
+                    source="HISTORICAL_REPLAY",
+                    db=db,
+                )
             updates.append((dict(q), closed_bar))
 
         db.commit()
@@ -225,7 +266,15 @@ class MarketDataEngine:
         return self._latest_quotes.get(trading_symbol)
 
     def get_all_quotes(self) -> list[dict]:
-        return list(self._latest_quotes.values())
+        frozen = not self.is_replay_active()
+        out = []
+        for q in self._latest_quotes.values():
+            item = dict(q)
+            if frozen:
+                item["session_frozen"] = True
+                item["freshness"] = "FROZEN"
+            out.append(item)
+        return out
 
     def get_candles(
         self,
@@ -234,7 +283,6 @@ class MarketDataEngine:
         interval: str = "5m",
         limit: int = 300,
     ) -> list[dict]:
-        # Load stored 5m (or exact interval) candles from DB
         rows = (
             db.query(Candle)
             .filter(Candle.trading_symbol == trading_symbol, Candle.interval == interval)
@@ -265,7 +313,6 @@ class MarketDataEngine:
                 }
                 for r in base_rows
             ]
-            # For 1m/3m when only 5m seed exists, synthesize deterministic sub-bars so chart never appears empty
             if INTERVAL_MINUTES_MAP.get(interval, 5) < 5 and base_list:
                 sub_mins = INTERVAL_MINUTES_MAP[interval]
                 sub_bars: list[dict] = []
@@ -318,12 +365,13 @@ class MarketDataEngine:
                 for r in rows[-limit:]
             ]
 
-        forming = candlestick_engine.get_forming_candle(trading_symbol, interval)
-        if forming:
-            if result and result[-1]["start_time"] == forming["start_time"]:
-                result[-1] = forming
-            else:
-                result.append(forming)
+        if self.is_replay_active():
+            forming = candlestick_engine.get_forming_candle(trading_symbol, interval)
+            if forming:
+                if result and result[-1]["start_time"] == forming["start_time"]:
+                    result[-1] = forming
+                else:
+                    result.append(forming)
         return result
 
 

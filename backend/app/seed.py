@@ -188,63 +188,73 @@ def seed_database(db: Session) -> None:
                 timestamp=now,
             ))
 
-        # Generate Option Chains for primary indices (NIFTY 50, BANKNIFTY, FINNIFTY, SENSEX)
-        opt_specs = [
-            ("NIFTY 50", "NFO", 24320.50, 75, 50, [thu1, thu2]),
-            ("BANKNIFTY", "NFO", 52180.25, 30, 100, [thu1, thu2]),
-            ("FINNIFTY", "NFO", 23840.80, 65, 50, [tue1, tue2]),
-            ("SENSEX", "BFO", 80145.60, 20, 100, [tue1, tue2]),
-        ]
-        for sym, exch, spot, lot, step, exp_list in opt_specs:
-            atm = round(spot / step) * step
-            for exp in exp_list:
-                exp_code = exp.strftime("%d%b").upper()
-                t_yrs = max(1, (exp - today).days) / 365.0
-                for m in range(-8, 9):
-                    strike = int(atm + m * step)
-                    for opt_type in ("CE", "PE"):
-                        tsym = f"{sym.replace(' ', '')}{exp_code}{strike}{opt_type}"
-                        db.add(Instrument(
-                            symbol=sym,
-                            trading_symbol=tsym,
-                            name=f"{sym} {exp.isoformat()} {strike} {opt_type}",
-                            exchange=exch,
-                            segment="OPTIDX",
-                            underlying_symbol=sym,
-                            instrument_type=opt_type,
-                            expiry_date=exp,
-                            strike_price=Decimal(str(strike)),
-                            lot_size=lot,
-                            tick_size=Decimal("0.05"),
-                            strike_interval=Decimal(str(step)),
-                            is_fo_eligible=True,
-                            is_active=True,
-                            source="INSTRUMENT_MASTER",
-                        ))
-                        iv = 0.145 + abs(m) * 0.008
-                        bs = black_scholes_greeks(spot, strike, t_yrs, iv, opt_type)
-                        prem = max(2.5, bs["theoretical_price"])
-                        oi_base = int(max(50000, 1800000 * math.exp(-0.18 * abs(m))))
-                        vol_base = int(max(1200, oi_base * 0.45))
-                        db.add(MarketTick(
-                            trading_symbol=tsym,
-                            exchange=exch,
-                            ltp=Decimal(str(round(prem, 2))),
-                            open_price=Decimal(str(round(prem * 0.96, 2))),
-                            high_price=Decimal(str(round(prem * 1.08, 2))),
-                            low_price=Decimal(str(round(prem * 0.91, 2))),
-                            prev_close=Decimal(str(round(prem * 0.95, 2))),
-                            volume=vol_base,
-                            open_interest=oi_base,
-                            oi_change=int(oi_base * 0.08 * (1 if m % 2 == 0 else -0.4)),
-                            bid_price=Decimal(str(max(0.05, round(prem - 0.15, 2)))),
-                            ask_price=Decimal(str(round(prem + 0.15, 2))),
-                            bid_qty=lot * 12,
-                            ask_qty=lot * 12,
-                            provider="HISTORICAL_REPLAY",
-                            is_simulated=True,
-                            timestamp=now,
-                        ))
+        # Generate Option Chains around seeded spot (spot +/- 20 * strike_interval)
+        # Skip if option strikes already exist in DB
+        existing_opt_count = db.query(Instrument).filter(Instrument.instrument_type.in_(["CE", "PE"])).count()
+        if existing_opt_count == 0:
+            last_close_by_sym = {
+                t.trading_symbol: float(t.ltp)
+                for t in db.query(MarketTick).all()
+            }
+            opt_specs = [
+                ("NIFTY 50", "NFO", 24320.50, 75, 50, [thu1, thu2]),
+                ("BANKNIFTY", "NFO", 52180.25, 30, 100, [thu1, thu2]),
+                ("FINNIFTY", "NFO", 23840.80, 65, 50, [tue1, tue2]),
+                ("SENSEX", "BFO", 80145.60, 20, 100, [tue1, tue2]),
+            ]
+            for sym, exch, default_spot, lot, step, exp_list in opt_specs:
+                spot = last_close_by_sym.get(sym, default_spot)
+                atm = round(spot / step) * step
+                for exp in exp_list:
+                    exp_code = exp.strftime("%d%b").upper()
+                    t_yrs = max(1, (exp - today).days) / 365.0
+                    for m in range(-20, 21):
+                        strike = int(atm + m * step)
+                        if strike <= 0:
+                            continue
+                        for opt_type in ("CE", "PE"):
+                            tsym = f"{sym.replace(' ', '')}{exp_code}{strike}{opt_type}"
+                            db.add(Instrument(
+                                symbol=sym,
+                                trading_symbol=tsym,
+                                name=f"{sym} {exp.isoformat()} {strike} {opt_type}",
+                                exchange=exch,
+                                segment="OPTIDX",
+                                underlying_symbol=sym,
+                                instrument_type=opt_type,
+                                expiry_date=exp,
+                                strike_price=Decimal(str(strike)),
+                                lot_size=lot,
+                                tick_size=Decimal("0.05"),
+                                strike_interval=Decimal(str(step)),
+                                is_fo_eligible=True,
+                                is_active=True,
+                                source="INSTRUMENT_MASTER",
+                            ))
+                            iv = 0.145 + abs(m) * 0.008
+                            bs = black_scholes_greeks(spot, strike, t_yrs, iv, opt_type)
+                            prem = max(2.5, bs["theoretical_price"])
+                            oi_base = int(max(50000, 1800000 * math.exp(-0.18 * abs(m))))
+                            vol_base = int(max(1200, oi_base * 0.45))
+                            db.add(MarketTick(
+                                trading_symbol=tsym,
+                                exchange=exch,
+                                ltp=Decimal(str(round(prem, 2))),
+                                open_price=Decimal(str(round(prem * 0.96, 2))),
+                                high_price=Decimal(str(round(prem * 1.08, 2))),
+                                low_price=Decimal(str(round(prem * 0.91, 2))),
+                                prev_close=Decimal(str(round(prem * 0.95, 2))),
+                                volume=vol_base,
+                                open_interest=oi_base,
+                                oi_change=int(oi_base * 0.08 * (1 if m % 2 == 0 else -0.4)),
+                                bid_price=Decimal(str(max(0.05, round(prem - 0.15, 2)))),
+                                ask_price=Decimal(str(round(prem + 0.15, 2))),
+                                bid_qty=lot * 12,
+                                ask_qty=lot * 12,
+                                provider="HISTORICAL_REPLAY",
+                                is_simulated=True,
+                                timestamp=now,
+                            ))
 
         # Default Watchlist
         wl = Watchlist(user_id=user.id, name="Indian Indices & Leaders", is_default=True)

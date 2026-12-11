@@ -21,6 +21,8 @@ def get_current_user(
     user = db.query(User).filter(User.id == int(payload["sub"]), User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or inactive.")
+    if payload.get("tv") is not None and int(payload["tv"]) != user.token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session invalidated after password change. Please log in again.")
     return user
 
 

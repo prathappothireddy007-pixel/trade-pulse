@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from app.core.market_hours import IST, align_candle_window, get_market_status
 from app.engines.candlestick import CandlestickEngine, aggregate_candles, to_heikin_ashi
+from app.engines.market_data import market_data_engine
+from app.models.market import Candle
 
 
 def test_exchange_aligned_5m_windows():
@@ -77,3 +79,36 @@ def test_heikin_ashi_and_aggregation():
     ha = to_heikin_ashi(bars)
     assert len(ha) == 3
     assert ha[0]["close"] == round((100 + 105 + 98 + 104) / 4.0, 4)
+
+
+def test_replay_freezes_when_closed_and_writes_during_open(db_session):
+    before_count = db_session.query(Candle).count()
+
+    # After 15:30 IST -> closed session: zero ticks, zero new candles, quotes frozen
+    closed_dt = datetime(2026, 4, 15, 15, 32, 0, tzinfo=IST)
+    updates_closed = market_data_engine.step_replay_ticks(db_session, now_override=closed_dt)
+    assert updates_closed == []
+    assert db_session.query(Candle).count() == before_count
+    assert any(q.get("session_frozen") is True for q in market_data_engine.get_all_quotes())
+
+    # Pre-open 09:05 IST -> ticks advance, but zero candles written
+    pre_dt = datetime(2026, 4, 15, 9, 5, 0, tzinfo=IST)
+    updates_pre = market_data_engine.step_replay_ticks(db_session, now_override=pre_dt)
+    assert len(updates_pre) > 0
+    assert all(closed_bar is None for _, closed_bar in updates_pre)
+    assert db_session.query(Candle).count() == before_count
+
+    # Open session 10:22 IST -> ticks advance & forming 5m candle aligned to 10:20-10:25
+    open_dt = datetime(2026, 4, 15, 10, 22, 0, tzinfo=IST)
+    updates_open = market_data_engine.step_replay_ticks(db_session, now_override=open_dt)
+    assert len(updates_open) > 0
+    from app.engines.candlestick import candlestick_engine
+    forming = candlestick_engine.get_forming_candle("NIFTY 50", "5m")
+    assert forming is not None
+    assert "10:20:00" in forming["start_time"]
+    assert "10:25:00" in forming["end_time"]
+
+    # After 15:30 IST again -> no new candle created beyond 15:30
+    after_close_dt = datetime(2026, 4, 15, 15, 35, 0, tzinfo=IST)
+    updates_after = market_data_engine.step_replay_ticks(db_session, now_override=after_close_dt)
+    assert updates_after == []

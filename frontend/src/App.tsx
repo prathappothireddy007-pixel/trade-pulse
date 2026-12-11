@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { apiRequest } from './services/api';
 import { useAppStore } from './store/useAppStore';
 import { TradePulseWebSocket } from './services/ws';
 import { TopBar } from './components/layout/TopBar';
@@ -29,21 +30,38 @@ import { Settings } from './pages/Settings';
 
 const LoginView: React.FC = () => {
   const { demoLogin, login, register } = useAppStore();
-  const [isReg, setIsReg] = useState(false);
-  const [username, setUsername] = useState('trader');
+  const [view, setView] = useState<'login' | 'register' | 'forgot' | 'reset'>('login');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
-  const [password, setPassword] = useState('TradePulse@2026');
+  const [password, setPassword] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
+    setInfoMsg(null);
     try {
-      if (isReg) {
+      if (view === 'register') {
         await register(username, email, fullName, password);
-      } else {
+      } else if (view === 'login') {
         await login(username, password);
+      } else if (view === 'forgot') {
+        const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        });
+        setInfoMsg(res.message);
+      } else if (view === 'reset') {
+        const res = await apiRequest<{ message: string }>('/api/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({ token: resetToken, new_password: password }),
+        });
+        setInfoMsg(res.message);
+        setView('login');
+        setPassword('');
       }
     } catch (error: any) {
       setErr(error.message);
@@ -51,87 +69,143 @@ const LoginView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B1120] flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl bg-[#111827] border border-[#23304A] p-6 shadow-2xl space-y-5">
+    <div className="min-h-screen bg-terminal-bg text-terminal-fg flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl bg-terminal-surface border border-terminal-border p-6 shadow-2xl space-y-5">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-blue-600 flex items-center justify-center font-bold text-white">
             TP
           </div>
           <div>
-            <h1 className="text-lg font-bold text-white">TradePulse Pro</h1>
-            <p className="text-xs text-slate-400">Indian Stock Market & Automated Options Terminal</p>
+            <h1 className="text-lg font-bold text-terminal-fg">TradePulse Pro</h1>
+            <p className="text-xs text-terminal-muted">Indian Stock Market & Automated Options Terminal</p>
           </div>
         </div>
 
-        <button
-          onClick={() => demoLogin().catch((e) => setErr(e.message))}
-          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2"
-        >
-          <ShieldCheck className="w-4 h-4" /> Enter Paper Trading Mode (Demo Account)
-        </button>
+        {(view === 'login' || view === 'register') && (
+          <>
+            <button
+              onClick={() => demoLogin().catch((e) => setErr(e.message))}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" /> Enter Paper Trading Mode (Isolated Demo)
+            </button>
 
-        <div className="relative flex items-center text-xs text-slate-500">
-          <div className="flex-1 border-t border-[#23304A]" />
-          <span className="px-2">or sign in with credentials</span>
-          <div className="flex-1 border-t border-[#23304A]" />
-        </div>
+            <div className="relative flex items-center text-xs text-terminal-muted">
+              <div className="flex-1 border-t border-terminal-border" />
+              <span className="px-2">or sign in with credentials</span>
+              <div className="flex-1 border-t border-terminal-border" />
+            </div>
+          </>
+        )}
 
         <form onSubmit={submit} className="space-y-3 text-xs">
-          <div>
-            <label className="text-slate-400 block mb-1">Username</label>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-              className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white"
-            />
-          </div>
-          {isReg && (
-            <>
-              <div>
-                <label className="text-slate-400 block mb-1">Full Name</label>
-                <input
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white"
-                />
-              </div>
-              <div>
-                <label className="text-slate-400 block mb-1">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white"
-                />
-              </div>
-            </>
+          {(view === 'login' || view === 'register') && (
+            <div>
+              <label className="text-terminal-muted block mb-1">Username</label>
+              <input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+              />
+            </div>
           )}
-          <div>
-            <label className="text-slate-400 block mb-1">Password</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white"
-            />
-          </div>
-          {err && <div className="p-2 rounded bg-red-500/15 border border-red-500/40 text-red-300">{err}</div>}
+
+          {view === 'register' && (
+            <div>
+              <label className="text-terminal-muted block mb-1">Full Name</label>
+              <input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+              />
+            </div>
+          )}
+
+          {(view === 'register' || view === 'forgot') && (
+            <div>
+              <label className="text-terminal-muted block mb-1">Email</label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+              />
+            </div>
+          )}
+
+          {view === 'reset' && (
+            <div>
+              <label className="text-terminal-muted block mb-1">Reset Token</label>
+              <input
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                required
+                placeholder="Paste reset token"
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+              />
+            </div>
+          )}
+
+          {view !== 'forgot' && (
+            <div>
+              <label className="text-terminal-muted block mb-1">
+                {view === 'reset' ? 'New Password (8+ chars, letter & number)' : 'Password'}
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+              />
+            </div>
+          )}
+
+          {err && <div className="p-2 rounded bg-red-500/15 border border-red-500/40 text-red-400">{err}</div>}
+          {infoMsg && <div className="p-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-400">{infoMsg}</div>}
+
           <button
             type="submit"
             className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold flex items-center justify-center gap-1.5"
           >
-            <Lock className="w-3.5 h-3.5" /> {isReg ? 'Create Trader Account' : 'Sign In'}
+            {view === 'forgot' || view === 'reset' ? <KeyRound className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            {view === 'register'
+              ? 'Create Trader Account'
+              : view === 'forgot'
+              ? 'Request Password Reset Link'
+              : view === 'reset'
+              ? 'Reset Password'
+              : 'Sign In'}
           </button>
         </form>
 
-        <div className="text-center text-xs text-slate-400">
-          <button onClick={() => setIsReg(!isReg)} className="text-blue-400 hover:underline">
-            {isReg ? 'Already have an account? Sign In' : 'Create a new local account'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-terminal-muted">
+          {view === 'login' ? (
+            <>
+              <button onClick={() => { setErr(null); setInfoMsg(null); setView('register'); }} className="text-blue-400 hover:underline">
+                Create account
+              </button>
+              <button onClick={() => { setErr(null); setInfoMsg(null); setView('forgot'); }} className="text-blue-400 hover:underline">
+                Forgot password?
+              </button>
+            </>
+          ) : view === 'forgot' ? (
+            <>
+              <button onClick={() => { setErr(null); setView('login'); }} className="text-blue-400 hover:underline inline-flex items-center gap-1">
+                <ArrowLeft className="w-3 h-3" /> Back to Sign In
+              </button>
+              <button onClick={() => { setErr(null); setView('reset'); }} className="text-blue-400 hover:underline">
+                Have a reset token?
+              </button>
+            </>
+          ) : (
+            <button onClick={() => { setErr(null); setInfoMsg(null); setView('login'); }} className="text-blue-400 hover:underline inline-flex items-center gap-1">
+              <ArrowLeft className="w-3 h-3" /> Back to Sign In
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -149,7 +223,7 @@ export const App: React.FC = () => {
     refreshCoreData,
     updateQuotesBatch,
     pushAlert,
-    setWsConnected,
+    setConnectionMode,
   } = useAppStore();
 
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -177,23 +251,52 @@ export const App: React.FC = () => {
           refreshCoreData();
         }
       },
-      (connected) => setWsConnected(connected)
+      (mode) => setConnectionMode(mode)
     );
     ws.connect();
 
-    const pollId = window.setInterval(() => {
-      refreshCoreData();
-    }, 6000);
+    let pollId: number | null = null;
+
+    const startPolling = () => {
+      if (pollId !== null) return;
+      pollId = window.setInterval(() => {
+        if (!document.hidden) {
+          refreshCoreData();
+        }
+      }, 6000);
+    };
+
+    const stopPolling = () => {
+      if (pollId !== null) {
+        clearInterval(pollId);
+        pollId = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        refreshCoreData();
+        startPolling();
+      }
+    };
+
+    if (!document.hidden) {
+      startPolling();
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       ws.disconnect();
-      clearInterval(pollId);
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [isAuthenticated]);
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#0B1120] flex items-center justify-center text-slate-300 text-sm">
+      <div className="min-h-screen bg-terminal-bg flex items-center justify-center text-terminal-muted text-sm">
         Initializing TradePulse Pro...
       </div>
     );
@@ -250,10 +353,10 @@ export const App: React.FC = () => {
     fontSize === 'compact' ? 'font-scale-compact' : fontSize === 'large' ? 'font-scale-large' : 'font-scale-normal';
 
   return (
-    <div className={`min-h-screen flex flex-col bg-[#0B1120] text-slate-100 ${scaleClass}`}>
+    <div className={`min-h-screen flex flex-col bg-terminal-bg text-terminal-fg overflow-x-hidden ${scaleClass}`}>
       <TopBar />
       <EmergencyBar />
-      <div className="flex flex-1 min-h-0">
+      <div className="flex flex-1 min-h-0 min-w-0">
         <LeftSidebar />
         <main className="flex-1 min-w-0 p-3 lg:p-5 overflow-y-auto">{renderPage()}</main>
       </div>

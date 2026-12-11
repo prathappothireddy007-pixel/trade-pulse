@@ -1,11 +1,12 @@
 from functools import lru_cache
 import os
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def _default_database_url() -> str:
     if os.getenv("VERCEL"):
-        return "sqlite:////tmp/tradepulse.db"
+        return ""
     return "sqlite:///./tradepulse.db"
 
 
@@ -21,17 +22,26 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"  # development | production | test
     DEBUG: bool = False
 
-    # Database: PostgreSQL in Docker/prod, SQLite fallback (/tmp on Vercel, local file on Windows)
-    DATABASE_URL: str = _default_database_url()
+    # Database: PostgreSQL required on Vercel / prod; SQLite allowed for local Windows dev
+    DATABASE_URL: str = Field(default_factory=_default_database_url)
+
+    def model_post_init(self, __context) -> None:
+        if self.DATABASE_URL.startswith("postgres://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len("postgres://"):]
+        elif self.DATABASE_URL.startswith("postgresql://"):
+            self.DATABASE_URL = "postgresql+psycopg://" + self.DATABASE_URL[len("postgresql://"):]
 
     # Redis (optional; falls back to in-memory bus if unavailable)
     REDIS_URL: str = ""
 
-    # Security & Secrets
-    JWT_SECRET_KEY: str = "dev-tradepulse-change-in-production-9f8e7d6c5b4a"
+    # Security & Secrets (required, no fallback)
+    JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720  # 12 hours
-    ENCRYPTION_KEY: str = "dev-tradepulse-fernet-key-change-in-production"
+    ENCRYPTION_KEY: str
+
+    # Cron protection
+    CRON_SECRET: str = ""
 
     # CORS
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
@@ -47,8 +57,8 @@ class Settings(BaseSettings):
     REPLAY_TICK_INTERVAL_SECONDS: float = 1.5
     TIMEZONE: str = "Asia/Kolkata"
 
-    # Rate limiting
-    RATE_LIMIT_REQUESTS_PER_MINUTE: int = 180
+    # Rate limiting (auth endpoints)
+    RATE_LIMIT_REQUESTS_PER_MINUTE: int = 10
 
     @property
     def cors_origin_list(self) -> list[str]:

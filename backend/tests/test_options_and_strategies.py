@@ -1,4 +1,11 @@
-from app.engines.options_engine import black_scholes_greeks, calculate_option_payoff, select_smart_option_contract
+from app.engines.options_engine import (
+    black_scholes_greeks,
+    calculate_option_payoff,
+    get_option_chain,
+    refresh_option_strikes,
+    select_smart_option_contract,
+)
+from app.engines.market_data import market_data_engine
 from app.engines.strategy_engine import evaluate_strategy_on_candles, validate_strategy_config
 from app.models.strategy import Strategy
 
@@ -28,8 +35,10 @@ def test_option_payoff_and_smart_contract_selector(db_session):
 
 
 def test_strategy_validation_and_templates_disabled(db_session):
-    # All 15 templates must be disabled by default
-    templates = db_session.query(Strategy).filter(Strategy.is_template == True).all()
+    from app.models.user import User
+    trader = db_session.query(User).filter(User.username == "trader").first()
+    # All 15 templates for the user must be disabled by default
+    templates = db_session.query(Strategy).filter(Strategy.user_id == trader.id, Strategy.is_template == True).all()
     assert len(templates) == 15
     assert all(not t.is_enabled for t in templates)
 
@@ -67,3 +76,22 @@ def test_strategy_evaluation_on_completed_candles():
     assert sig is not None
     assert sig["action"] == "BUY_CE"
     assert "TestEMA" in sig["reason"]
+
+
+def test_option_chain_stale_detection_and_refresh(db_session):
+    q = market_data_engine.get_quote("NIFTY 50")
+    orig_ltp = q["ltp"]
+    try:
+        # Simulate spot jumping +1500 points far above seeded strikes
+        q["ltp"] = orig_ltp + 1500.0
+        stale_chain = get_option_chain(db_session, "NIFTY 50")
+        assert stale_chain["strikes_are_stale"] is True
+        assert stale_chain["note"] is not None
+
+        refresh_option_strikes(db_session, "NIFTY 50")
+        fresh_chain = get_option_chain(db_session, "NIFTY 50")
+        assert fresh_chain["strikes_are_stale"] is False
+        assert abs(fresh_chain["atm_strike"] - q["ltp"]) <= fresh_chain["strike_interval"]
+    finally:
+        q["ltp"] = orig_ltp
+        refresh_option_strikes(db_session, "NIFTY 50")

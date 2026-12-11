@@ -1,11 +1,18 @@
 from datetime import date
 from typing import Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, get_user_mode
 from app.core.database import get_db
-from app.engines.options_engine import calculate_option_payoff, get_option_chain, select_smart_option_contract
+from app.engines.options_engine import (
+    calculate_option_payoff,
+    get_option_chain,
+    refresh_option_strikes,
+    select_smart_option_contract,
+)
+from app.models.user import User
 
 router = APIRouter(prefix="/api/options", tags=["Options Chain & Analysis"])
 
@@ -26,6 +33,25 @@ def option_chain(
         strikes_around_atm=strikes,
         moneyness_filter=filter_type.upper(),
     )
+
+
+class RefreshStrikesReq(BaseModel):
+    underlying_symbol: str = "NIFTY 50"
+
+
+@router.post("/refresh-strikes")
+def refresh_strikes(
+    req: RefreshStrikesReq,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    mode = get_user_mode(db, current_user.id)
+    if mode == "LIVE":
+        raise HTTPException(status_code=403, detail="Strike refresh is permitted in PAPER / simulation mode only.")
+    try:
+        return refresh_option_strikes(db, req.underlying_symbol)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 class PayoffReq(BaseModel):

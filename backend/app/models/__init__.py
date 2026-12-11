@@ -10,11 +10,12 @@ from app.models.analytics import (
 from app.models.market import Candle, Instrument, MarketTick, Watchlist, WatchlistItem
 from app.models.strategy import IndicatorPreset, Strategy, StrategyCondition, StrategyVersion, TradingSignal
 from app.models.trading import Execution, Holding, Order, PaperAccount, Position, RiskConfig
-from app.models.user import User, UserPreference
+from app.models.user import PasswordResetToken, User, UserPreference
 
 __all__ = [
     "User",
     "UserPreference",
+    "PasswordResetToken",
     "Instrument",
     "MarketTick",
     "Candle",

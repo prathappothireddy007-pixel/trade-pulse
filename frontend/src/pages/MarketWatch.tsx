@@ -82,8 +82,8 @@ export const MarketWatch: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-white">Market Watch & Watchlists</h1>
-          <p className="text-xs text-slate-400">
+          <h1 className="text-lg font-bold text-terminal-fg">Market Watch & Watchlists</h1>
+          <p className="text-xs text-terminal-muted">
             Configurable Indian market watchlist with live replay quotes, sorting, favorites, ordering, and price alerts.
           </p>
         </div>
@@ -92,7 +92,7 @@ export const MarketWatch: React.FC = () => {
           <select
             value={addSymbol}
             onChange={(e) => setAddSymbol(e.target.value)}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-xs text-white"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-xs text-terminal-fg"
           >
             {instruments.map((inst) => (
               <option key={inst.trading_symbol} value={inst.trading_symbol}>
@@ -109,7 +109,7 @@ export const MarketWatch: React.FC = () => {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="px-3 py-1.5 rounded-lg bg-[#111827] border border-[#23304A] text-xs text-slate-200"
+            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-xs text-terminal-fg"
           >
             <option value="custom">Sort: Custom Order</option>
             <option value="change_desc">Top Gainers</option>
@@ -119,11 +119,11 @@ export const MarketWatch: React.FC = () => {
         </div>
       </div>
 
-      {msg && <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">{msg}</div>}
+      {msg && <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-500">{msg}</div>}
 
-      <div className="rounded-xl bg-[#111827] border border-[#23304A] overflow-x-auto">
+      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="bg-[#161F33] text-slate-400 border-b border-[#23304A]">
+          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
             <tr>
               <th className="px-3 py-2.5">Fav</th>
               <th className="px-3 py-2.5">Instrument</th>
@@ -137,65 +137,65 @@ export const MarketWatch: React.FC = () => {
               <th className="px-3 py-2.5 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#23304A]/60">
+          <tbody className="divide-y divide-terminal-border/60">
             {items.map((it: any, idx: number) => {
               const q = it.live;
               const pos = (q.change || 0) >= 0;
               return (
-                <tr key={it.id} className="hover:bg-[#161F33]/60">
+                <tr key={it.id} className="hover:bg-terminal-card/60">
                   <td className="px-3 py-2.5">
                     <button onClick={() => toggleFav(it.id)}>
-                      <Star className={`w-4 h-4 ${it.is_favorite ? 'text-amber-400 fill-amber-400' : 'text-slate-600'}`} />
+                      <Star className={`w-4 h-4 ${it.is_favorite ? 'text-amber-400 fill-amber-400' : 'text-terminal-muted'}`} />
                     </button>
                   </td>
                   <td className="px-3 py-2.5">
-                    <div className="font-semibold text-white">{it.trading_symbol}</div>
-                    <div className="text-[10px] text-slate-400">{q.exchange || 'NSE'} · {q.name || ''}</div>
+                    <div className="font-semibold text-terminal-fg">{it.trading_symbol}</div>
+                    <div className="text-[10px] text-terminal-muted">{q.exchange || 'NSE'} · {q.name || ''}</div>
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono font-semibold text-white">
+                  <td className="px-3 py-2.5 text-right font-mono font-semibold text-terminal-fg">
                     ₹{(q.ltp || 0).toLocaleString('en-IN')}
                   </td>
-                  <td className={`px-3 py-2.5 text-right font-mono ${pos ? 'text-emerald-400' : 'text-red-400'}`}>
+                  <td className={`px-3 py-2.5 text-right font-mono ${pos ? 'text-emerald-500' : 'text-red-500'}`}>
                     {pos ? '+' : ''}{(q.change || 0).toFixed(2)} ({(q.change_pct || 0).toFixed(2)}%)
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-300">₹{q.open || '-'}</td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-300">
+                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">₹{q.open || '-'}</td>
+                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
                     {q.high || '-'} / {q.low || '-'}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-slate-300">
+                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
                     {(q.volume || 0).toLocaleString('en-IN')}
                   </td>
                   <td className="px-3 py-2.5">
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                         q.trend === 'BULLISH'
-                          ? 'bg-emerald-500/15 text-emerald-300'
+                          ? 'bg-emerald-500/15 text-emerald-500'
                           : q.trend === 'BEARISH'
-                          ? 'bg-red-500/15 text-red-300'
-                          : 'bg-slate-700 text-slate-300'
+                          ? 'bg-red-500/15 text-red-500'
+                          : 'bg-terminal-card text-terminal-muted'
                       }`}
                     >
                       {q.trend || 'SIDEWAYS'}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 text-[11px] text-amber-300">
+                  <td className="px-3 py-2.5 text-[11px] text-amber-500 whitespace-nowrap">
                     {q.provider || 'HISTORICAL_REPLAY'} ({q.freshness || 'FRESH'})
                   </td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
                       {sortBy === 'custom' && (
                         <>
-                          <button onClick={() => moveItem(idx, -1)} className="p-1 hover:bg-slate-800 rounded text-slate-400">
+                          <button onClick={() => moveItem(idx, -1)} className="p-1 hover:bg-terminal-card rounded text-terminal-muted">
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
-                          <button onClick={() => moveItem(idx, 1)} className="p-1 hover:bg-slate-800 rounded text-slate-400">
+                          <button onClick={() => moveItem(idx, 1)} className="p-1 hover:bg-terminal-card rounded text-terminal-muted">
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
                         </>
                       )}
                       <button
                         onClick={() => createQuickAlert(it.trading_symbol, q.ltp || 100)}
-                        className="p-1 hover:bg-slate-800 rounded text-amber-400"
+                        className="p-1 hover:bg-terminal-card rounded text-amber-500"
                         title="Set +0.5% Price Alert"
                       >
                         <BellPlus className="w-3.5 h-3.5" />
@@ -205,14 +205,14 @@ export const MarketWatch: React.FC = () => {
                           setSelectedSymbol(it.trading_symbol);
                           setActivePage('charts');
                         }}
-                        className="p-1 hover:bg-slate-800 rounded text-blue-400"
+                        className="p-1 hover:bg-terminal-card rounded text-blue-500"
                         title="Open 5m Chart"
                       >
                         <CandlestickChart className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => handleRemove(it.trading_symbol)}
-                        className="p-1 hover:bg-slate-800 rounded text-red-400"
+                        className="p-1 hover:bg-terminal-card rounded text-red-500"
                         title="Remove"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

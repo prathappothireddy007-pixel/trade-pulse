@@ -14,9 +14,9 @@ export const InfoTooltip: React.FC<InfoTooltipProps> = ({ text }) => {
       onMouseLeave={() => setOpen(false)}
       onClick={() => setOpen((o) => !o)}
     >
-      <HelpCircle className="w-3.5 h-3.5 text-slate-400 hover:text-blue-400" />
+      <HelpCircle className="w-3.5 h-3.5 text-terminal-muted hover:text-blue-400" />
       {open && (
-        <span className="absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-60 p-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 shadow-xl pointer-events-none">
+        <span className="absolute z-50 bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-60 p-2 rounded-lg bg-terminal-card border border-terminal-border text-xs text-terminal-fg shadow-xl pointer-events-none">
           {text}
         </span>
       )}

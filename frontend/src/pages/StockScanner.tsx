@@ -37,10 +37,10 @@ export const StockScanner: React.FC = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <Radar className="w-5 h-5 text-emerald-400" /> Stock Scanner & Market Screener
+          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
+            <Radar className="w-5 h-5 text-emerald-500" /> Stock Scanner & Market Screener
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-terminal-muted">
             Scan Indian indices & stocks across 5m VWAP, Supertrend, RSI, volume surges, breakouts, and candlestick patterns.
           </p>
         </div>
@@ -52,15 +52,14 @@ export const StockScanner: React.FC = () => {
         </button>
       </div>
 
-      {/* Filter Bar */}
-      <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A] flex flex-wrap items-center gap-3 text-xs">
-        <Filter className="w-4 h-4 text-slate-400" />
-        <select value={vwapRel} onChange={(e) => setVwapRel(e.target.value)} className="px-2.5 py-1.5 rounded bg-[#0B1120] border border-[#23304A] text-white">
+      <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border flex flex-wrap items-center gap-3 text-xs">
+        <Filter className="w-4 h-4 text-terminal-muted" />
+        <select value={vwapRel} onChange={(e) => setVwapRel(e.target.value)} className="px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
           <option value="">VWAP: Any</option>
           <option value="ABOVE">Price Above VWAP</option>
           <option value="BELOW">Price Below VWAP</option>
         </select>
-        <select value={stDir} onChange={(e) => setStDir(e.target.value)} className="px-2.5 py-1.5 rounded bg-[#0B1120] border border-[#23304A] text-white">
+        <select value={stDir} onChange={(e) => setStDir(e.target.value)} className="px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
           <option value="">Supertrend: Any</option>
           <option value="BULLISH">Supertrend Bullish</option>
           <option value="BEARISH">Supertrend Bearish</option>
@@ -70,16 +69,16 @@ export const StockScanner: React.FC = () => {
           placeholder="Min RSI"
           value={rsiMin}
           onChange={(e) => setRsiMin(e.target.value)}
-          className="w-24 px-2.5 py-1.5 rounded bg-[#0B1120] border border-[#23304A] text-white"
+          className="w-24 px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
         />
         <input
           type="number"
           placeholder="Max RSI"
           value={rsiMax}
           onChange={(e) => setRsiMax(e.target.value)}
-          className="w-24 px-2.5 py-1.5 rounded bg-[#0B1120] border border-[#23304A] text-white"
+          className="w-24 px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
         />
-        <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+        <label className="flex items-center gap-1.5 text-terminal-fg cursor-pointer">
           <input type="checkbox" checked={unusualVol} onChange={(e) => setUnusualVol(e.target.checked)} />
           Unusual Volume (≥1.2x)
         </label>
@@ -88,9 +87,9 @@ export const StockScanner: React.FC = () => {
         </button>
       </div>
 
-      <div className="rounded-xl bg-[#111827] border border-[#23304A] overflow-x-auto">
+      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="bg-[#161F33] text-slate-400 border-b border-[#23304A]">
+          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
             <tr>
               <th className="px-3 py-2.5">Symbol</th>
               <th className="px-3 py-2.5 text-right">LTP</th>
@@ -104,41 +103,41 @@ export const StockScanner: React.FC = () => {
               <th className="px-3 py-2.5 text-right">Chart</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#23304A]/60">
+          <tbody className="divide-y divide-terminal-border/60">
             {rows.map((r) => (
-              <tr key={r.trading_symbol} className="hover:bg-[#161F33]/50">
+              <tr key={r.trading_symbol} className="hover:bg-terminal-card/50">
                 <td className="px-3 py-2.5">
-                  <div className="font-semibold text-white">{r.trading_symbol}</div>
-                  <div className="text-[10px] text-slate-400">{r.exchange}</div>
+                  <div className="font-semibold text-terminal-fg">{r.trading_symbol}</div>
+                  <div className="text-[10px] text-terminal-muted">{r.exchange}</div>
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono text-white">₹{r.ltp}</td>
-                <td className={`px-3 py-2.5 text-right font-mono ${r.change_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <td className="px-3 py-2.5 text-right font-mono text-terminal-fg">₹{r.ltp}</td>
+                <td className={`px-3 py-2.5 text-right font-mono ${r.change_pct >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
                   {r.change_pct >= 0 ? '+' : ''}{r.change_pct}%
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono text-slate-200">{r.rsi_14}</td>
+                <td className="px-3 py-2.5 text-right font-mono text-terminal-fg">{r.rsi_14}</td>
                 <td className="px-3 py-2.5 text-right font-mono">
-                  <span className={r.vwap_status === 'ABOVE' ? 'text-emerald-400' : 'text-red-400'}>
+                  <span className={r.vwap_status === 'ABOVE' ? 'text-emerald-500' : 'text-red-500'}>
                     ₹{r.vwap} ({r.vwap_status})
                   </span>
                 </td>
                 <td className="px-3 py-2.5">
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${r.supertrend === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300'}`}>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${r.supertrend === 'BULLISH' ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/15 text-red-500'}`}>
                     {r.supertrend}
                   </span>
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono text-slate-300">{r.volume_ratio}x</td>
-                <td className="px-3 py-2.5 text-slate-300">
-                  {r.breakout !== 'NONE' && <span className="text-amber-300 mr-1">{r.breakout}</span>}
-                  {r.recent_pattern && <span className="text-blue-300">{r.recent_pattern}</span>}
+                <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">{r.volume_ratio}x</td>
+                <td className="px-3 py-2.5 text-terminal-fg">
+                  {r.breakout !== 'NONE' && <span className="text-amber-500 mr-1">{r.breakout}</span>}
+                  {r.recent_pattern && <span className="text-blue-500">{r.recent_pattern}</span>}
                 </td>
-                <td className="px-3 py-2.5 text-[10px] text-slate-400">{r.source}</td>
+                <td className="px-3 py-2.5 text-[10px] text-terminal-muted">{r.source}</td>
                 <td className="px-3 py-2.5 text-right">
                   <button
                     onClick={() => {
                       setSelectedSymbol(r.trading_symbol);
                       setActivePage('charts');
                     }}
-                    className="p-1.5 rounded hover:bg-slate-800 text-blue-400"
+                    className="p-1.5 rounded hover:bg-terminal-card text-blue-500"
                   >
                     <CandlestickChart className="w-4 h-4" />
                   </button>

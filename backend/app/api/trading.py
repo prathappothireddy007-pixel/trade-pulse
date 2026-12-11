@@ -1,6 +1,8 @@
 from decimal import Decimal
+import math
+import os
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -8,9 +10,11 @@ from app.api.deps import get_current_user, get_user_mode
 from app.core.config import get_settings
 from app.core.market_hours import to_ist
 from app.core.database import get_db
+from app.engines.market_data import market_data_engine
 from app.engines.order_engine import order_engine
 from app.engines.risk_engine import risk_engine
-from app.models.analytics import AuditLog, BrokerConnection
+from app.models.analytics import AuditLog, BrokerConnection, SystemEvent
+from app.models.market import Instrument
 from app.models.strategy import Strategy
 from app.models.trading import Order, PaperAccount, Position
 from app.models.user import User, UserPreference
@@ -112,6 +116,71 @@ class PlaceOrderReq(BaseModel):
     reason: str = "Manual trader order"
     client_order_id: Optional[str] = None
     confirm_live: bool = False
+
+
+@router.get("/order-preview")
+def preview_order(
+    trading_symbol: str = Query(...),
+    transaction_type: str = Query("BUY"),
+    quantity: int = Query(1, ge=0),
+    order_type: str = Query("MARKET"),
+    price: float = Query(0.0),
+    intent: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    mode = get_user_mode(db, current_user.id)
+    tx_type = transaction_type.upper()
+    derived_intent = intent or ("OPEN_LONG" if tx_type == "BUY" else "CLOSE_LONG")
+    inst = db.query(Instrument).filter(Instrument.trading_symbol == trading_symbol, Instrument.is_active == True).first()
+    quote = market_data_engine.get_quote(trading_symbol)
+    ltp = float(price) if (price and price > 0) else float((quote or {}).get("ltp", 100.0))
+
+    cfg = risk_engine.get_or_create_config(db, current_user.id)
+    acct = order_engine.get_or_create_paper_account(db, current_user.id)
+    lot_size = inst.lot_size if inst else 1
+    cap_bound = min(float(cfg.max_capital_exposure), float(acct.available_balance))
+    max_qty = math.floor(cap_bound / max(ltp, 0.05) / max(lot_size, 1)) * max(lot_size, 1)
+    max_qty = min(int(max_qty), int(cfg.max_position_qty))
+
+    estimated_value = round(ltp * quantity, 2)
+    margin_required = round(estimated_value if tx_type == "BUY" else estimated_value * 3.0, 2)
+
+    if mode in ("OBSERVATION", "SIGNAL"):
+        return {
+            "estimated_value": estimated_value,
+            "margin_required": margin_required,
+            "within_limits": False,
+            "blockers": [f"Cannot submit orders in {mode} mode. Switch to PAPER or authorized LIVE mode."],
+            "max_qty": max_qty,
+            "lot_size": lot_size,
+            "ltp": ltp,
+            "max_capital_exposure": float(cfg.max_capital_exposure),
+            "available_funds": float(acct.available_balance),
+        }
+
+    decision = risk_engine.evaluate_order_risk(
+        db=db,
+        user_id=current_user.id,
+        trading_symbol=trading_symbol,
+        transaction_type=tx_type,
+        intent=derived_intent,
+        quantity=quantity,
+        expected_price=Decimal(str(ltp)),
+        execution_mode=mode,
+        is_automated=False,
+    )
+    return {
+        "estimated_value": estimated_value,
+        "margin_required": margin_required,
+        "within_limits": decision.allowed,
+        "blockers": decision.checks_failed,
+        "max_qty": max_qty,
+        "lot_size": lot_size,
+        "ltp": ltp,
+        "max_capital_exposure": float(cfg.max_capital_exposure),
+        "available_funds": float(acct.available_balance),
+    }
 
 
 @router.post("/orders")
@@ -238,10 +307,34 @@ def modify_position(position_id: int, req: ModifyPositionReq, current_user: User
     pos = db.query(Position).filter(Position.id == position_id, Position.user_id == current_user.id, Position.status == "OPEN").first()
     if not pos:
         raise HTTPException(status_code=404, detail="Open position not found.")
+
+    entry = float(pos.entry_price)
     if req.stop_loss is not None:
+        sl = float(req.stop_loss)
+        if pos.side == "LONG":
+            lo, hi = round(entry * 0.10, 2), round(entry * 0.99, 2)
+            if sl < lo or sl > hi:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Stop-loss ₹{sl} for LONG position must be within 0.1x-0.99x of entry ₹{entry} ([₹{lo}, ₹{hi}]).",
+                )
+        else:
+            lo, hi = round(entry * 1.01, 2), round(entry * 2.00, 2)
+            if sl < lo or sl > hi:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Stop-loss ₹{sl} for SHORT position must be within 1.01x-2.0x of entry ₹{entry} ([₹{lo}, ₹{hi}]).",
+                )
         pos.stop_loss = Decimal(str(req.stop_loss))
+
     if req.target_price is not None:
+        tgt = float(req.target_price)
+        if pos.side == "LONG" and tgt <= entry:
+            raise HTTPException(status_code=400, detail=f"Target ₹{tgt} for LONG position must be strictly above entry ₹{entry}.")
+        if pos.side == "SHORT" and tgt >= entry:
+            raise HTTPException(status_code=400, detail=f"Target ₹{tgt} for SHORT position must be strictly below entry ₹{entry}.")
         pos.target_price = Decimal(str(req.target_price))
+
     if req.trailing_sl_enabled is not None:
         pos.trailing_sl_enabled = req.trailing_sl_enabled
     db.commit()
@@ -307,5 +400,18 @@ def emergency_exit_all(confirm: bool = False, current_user: User = Depends(get_c
 
 
 @router.get("/worker/status")
-def worker_status():
-    return trading_worker.status_snapshot()
+def worker_status(db: Session = Depends(get_db)):
+    snap = trading_worker.status_snapshot()
+    last_cron = (
+        db.query(SystemEvent)
+        .filter(SystemEvent.service_name == "cron_tick")
+        .order_by(SystemEvent.created_at.desc())
+        .first()
+    )
+    runs_on_cron = bool(os.getenv("VERCEL")) and bool(settings.CRON_SECRET)
+    last_cron_ist = to_ist(last_cron.created_at).isoformat() if (last_cron and last_cron.created_at) else None
+    if last_cron and not snap["running"]:
+        runs_on_cron = True
+    snap["runs_on_cron"] = runs_on_cron
+    snap["last_cron_ist"] = last_cron_ist
+    return snap

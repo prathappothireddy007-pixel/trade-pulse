@@ -3,6 +3,10 @@ import sys
 
 os.environ["ENVIRONMENT"] = "test"
 os.environ["DATABASE_URL"] = "sqlite:///./test_tradepulse.db"
+os.environ["JWT_SECRET_KEY"] = "test-suite-strong-jwt-secret-key-at-least-64-chars-long-9a8b7c6d"
+os.environ["ENCRYPTION_KEY"] = "test-suite-strong-encryption-key-at-least-64-chars-long-1e2f3a4b"
+os.environ["CRON_SECRET"] = "test-cron-secret-123456"
+os.environ["RATE_LIMIT_REQUESTS_PER_MINUTE"] = "10"
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 

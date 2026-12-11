@@ -1,26 +1,75 @@
 from contextlib import asynccontextmanager
+import logging
 import os
+
+from alembic import command
+from alembic.config import Config as AlembicConfig
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
 
-from app.api import alerts, auth, backtest, brokers, market, options, portfolio, risk, settings as settings_api, strategies, trading, ws
+from app.api import (
+    alerts,
+    auth,
+    backtest,
+    brokers,
+    cron,
+    market,
+    options,
+    portfolio,
+    risk,
+    settings as settings_api,
+    strategies,
+    trading,
+    ws,
+)
 from app.core.config import get_settings
 from app.core.database import SessionLocal, init_db
+from app.core.rate_limit import limiter
+from app.core.secrets_check import validate_secrets
 from app.engines.market_data import market_data_engine
 from app.seed import seed_database
 from app.workers.trading_worker import trading_worker
 
+logger = logging.getLogger("tradepulse")
 settings = get_settings()
 IS_VERCEL = bool(os.getenv("VERCEL"))
 
 
+def run_alembic_upgrade() -> None:
+    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ini_path = os.path.join(backend_dir, "alembic.ini")
+    alembic_dir = os.path.join(backend_dir, "alembic")
+    cfg = AlembicConfig(ini_path)
+    cfg.set_main_option("script_location", alembic_dir)
+    cfg.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+    command.upgrade(cfg, "head")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
+    if IS_VERCEL and not settings.DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is required on Vercel.")
+
+    if settings.ENVIRONMENT != "development":
+        secret_errors = validate_secrets(settings.JWT_SECRET_KEY, settings.ENCRYPTION_KEY)
+        if secret_errors:
+            raise RuntimeError("Security configuration error: " + "; ".join(secret_errors))
+
+    if settings.ENVIRONMENT != "test":
+        try:
+            run_alembic_upgrade()
+        except Exception as exc:
+            logger.error("Database migration (alembic upgrade head) failed: %s", exc)
+            raise
+    else:
+        init_db()
+
     db = SessionLocal()
     try:
         seed_database(db)
+        auth.cleanup_expired_demo_users(db)
         market_data_engine.load_initial_quotes_from_db(db)
     finally:
         db.close()
@@ -32,12 +81,28 @@ async def lifespan(app: FastAPI):
         await trading_worker.stop()
 
 
+is_prod = settings.ENVIRONMENT == "production"
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description="Intelligent Indian Stock Market & Automated Options Trading Platform",
+    docs_url=None if is_prod else "/api/docs",
+    redoc_url=None if is_prod else "/api/redoc",
+    openapi_url=None if is_prod else "/api/openapi.json",
     lifespan=lifespan,
 )
+
+app.state.limiter = limiter
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": f"Rate limit exceeded ({exc.detail}). Please wait before retrying."},
+    )
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -74,6 +139,7 @@ app.include_router(portfolio.router)
 app.include_router(brokers.router)
 app.include_router(alerts.router)
 app.include_router(settings_api.router)
+app.include_router(cron.router)
 app.include_router(ws.router)
 
 

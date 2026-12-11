@@ -201,8 +201,17 @@ def run_backtest(
     gross_loss = abs(sum(t["pnl"] for t in losses))
     net_pnl = capital - starting_capital
     win_rate = (len(wins) / len(trades) * 100.0) if trades else 0.0
-    profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (99.99 if gross_profit > 0 else 0.0)
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else None
     avg_trade = (net_pnl / len(trades)) if trades else 0.0
+
+    distinct_days = len({c["start_time"][:10] for c in candles})
+    data_bars = len(candles)
+    sample_warning = None
+    if len(trades) < 20 or distinct_days < 10:
+        sample_warning = (
+            f"Limited sample ({len(trades)} trades across {distinct_days} trading days / {data_bars} bars): "
+            "this result is not statistically meaningful."
+        )
 
     max_consec_wins = 0
     max_consec_losses = 0
@@ -234,8 +243,11 @@ def run_backtest(
         "gross_profit": round(gross_profit, 2),
         "gross_loss": round(gross_loss, 2),
         "avg_trade_pnl": round(avg_trade, 2),
-        "profit_factor": round(profit_factor, 2),
+        "profit_factor": profit_factor,
         "max_drawdown_pct": round(max_dd_pct, 2),
+        "data_days": distinct_days,
+        "data_bars": data_bars,
+        "sample_warning": sample_warning,
         "max_consecutive_wins": max_consec_wins,
         "max_consecutive_losses": max_consec_losses,
         "walk_forward": {

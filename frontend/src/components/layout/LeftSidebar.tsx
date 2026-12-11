@@ -56,6 +56,7 @@ export const LeftSidebar: React.FC = () => {
     mobileMenuOpen,
     setMobileMenuOpen,
     language,
+    user,
   } = useAppStore();
 
   const renderList = (collapsed: boolean) => (
@@ -69,11 +70,11 @@ export const LeftSidebar: React.FC = () => {
             title={navLabel(id, language)}
             className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
               active
-                ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
-                : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+                ? 'bg-blue-600/20 text-blue-500 border border-blue-500/30'
+                : 'text-terminal-muted hover:bg-terminal-card hover:text-terminal-fg border border-transparent'
             }`}
           >
-            <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-400' : 'text-slate-400'}`} />
+            <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-500' : 'text-terminal-muted'}`} />
             {!collapsed && <span className="truncate">{navLabel(id, language)}</span>}
           </button>
         );
@@ -83,17 +84,16 @@ export const LeftSidebar: React.FC = () => {
 
   return (
     <>
-      {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 border-r border-[#23304A] bg-[#111827] transition-all duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 border-r border-terminal-border bg-terminal-surface transition-all duration-200 ${
           sidebarCollapsed ? 'w-14' : 'w-56'
         }`}
       >
         {renderList(sidebarCollapsed)}
-        <div className="p-2 border-t border-[#23304A]">
+        <div className="p-2 border-t border-terminal-border">
           <button
             onClick={toggleSidebar}
-            className="w-full flex items-center justify-center py-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+            className="w-full flex items-center justify-center py-1.5 rounded-lg hover:bg-terminal-card text-terminal-muted hover:text-terminal-fg"
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
@@ -101,14 +101,18 @@ export const LeftSidebar: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-black/70" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-64 max-w-[80vw] bg-[#111827] border-r border-[#23304A] flex flex-col z-10">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#23304A]">
-              <span className="text-sm font-bold text-white">Navigation</span>
-              <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-slate-400">
+          <div className="relative w-64 max-w-[82vw] bg-terminal-surface border-r border-terminal-border flex flex-col z-10">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-terminal-border">
+              <div>
+                <div className="text-sm font-bold text-terminal-fg">TradePulse Pro</div>
+                <div className="text-[10px] text-terminal-muted">
+                  Mode: {user?.trading_mode || 'PAPER'} · Broker: Sim Paper
+                </div>
+              </div>
+              <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-terminal-muted">
                 <X className="w-5 h-5" />
               </button>
             </div>

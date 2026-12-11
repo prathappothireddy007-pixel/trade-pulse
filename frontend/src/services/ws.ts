@@ -1,4 +1,7 @@
+export type ConnectionMode = 'polling' | 'connected' | 'reconnecting';
 export type WSMessageHandler = (msg: { type: string; data?: any; closed_ids?: number[] }) => void;
+
+const WS_ENABLED = import.meta.env.VITE_ENABLE_WS === 'true';
 
 export class TradePulseWebSocket {
   private ws: WebSocket | null = null;
@@ -7,14 +10,19 @@ export class TradePulseWebSocket {
   private reconnectTimer: number | null = null;
   private closedManually = false;
   private onMessage: WSMessageHandler;
-  private onStatusChange: (connected: boolean) => void;
+  private onStatusChange: (mode: ConnectionMode) => void;
 
-  constructor(onMessage: WSMessageHandler, onStatusChange: (connected: boolean) => void) {
+  constructor(onMessage: WSMessageHandler, onStatusChange: (mode: ConnectionMode) => void) {
     this.onMessage = onMessage;
     this.onStatusChange = onStatusChange;
   }
 
   connect(): void {
+    if (!WS_ENABLED) {
+      this.onStatusChange('polling');
+      return;
+    }
+
     this.closedManually = false;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws/stream`;
@@ -22,7 +30,7 @@ export class TradePulseWebSocket {
       this.ws = new WebSocket(url);
       this.ws.onopen = () => {
         this.retryCount = 0;
-        this.onStatusChange(true);
+        this.onStatusChange('connected');
         this.startHeartbeat();
       };
       this.ws.onmessage = (ev) => {
@@ -34,16 +42,17 @@ export class TradePulseWebSocket {
         }
       };
       this.ws.onclose = () => {
-        this.onStatusChange(false);
         this.stopHeartbeat();
         if (!this.closedManually) {
+          this.onStatusChange('reconnecting');
           this.scheduleReconnect();
         }
       };
       this.ws.onerror = () => {
-        this.onStatusChange(false);
+        this.onStatusChange('reconnecting');
       };
     } catch {
+      this.onStatusChange('reconnecting');
       this.scheduleReconnect();
     }
   }
@@ -65,7 +74,7 @@ export class TradePulseWebSocket {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer !== null || this.retryCount >= 3) return;
+    if (!WS_ENABLED || this.reconnectTimer !== null) return;
     const delay = Math.min(15000, 1000 * Math.pow(2, this.retryCount));
     this.retryCount += 1;
     this.reconnectTimer = window.setTimeout(() => {

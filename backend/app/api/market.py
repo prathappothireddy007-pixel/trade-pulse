@@ -33,6 +33,8 @@ def market_status():
         "holiday_name": s.holiday_name,
         "next_open_ist": s.next_open_ist,
         "feed_interrupted": market_data_engine.is_interrupted(),
+        "replay_active": market_data_engine.is_replay_active(),
+        "last_tick_ist": market_data_engine.last_tick_ist,
         "data_provider": "HISTORICAL_REPLAY",
         "is_simulated_feed": True,
     }

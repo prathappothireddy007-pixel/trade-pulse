@@ -12,6 +12,7 @@ export const PaperTrading: React.FC = () => {
   const [lots, setLots] = useState(1);
   const [orderType, setOrderType] = useState('MARKET');
   const [limitPrice, setLimitPrice] = useState(0);
+  const [preview, setPreview] = useState<any>(null);
   const [resetBalance, setResetBalance] = useState(1000000);
   const [slippageBps, setSlippageBps] = useState(5);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -44,6 +45,24 @@ export const PaperTrading: React.FC = () => {
     actionType.endsWith('CE') ? o.option_type === 'CE' : o.option_type === 'PE'
   );
   const activeObj = filteredContracts.find((o) => o.trading_symbol === selectedContract) || filteredContracts[0];
+
+  useEffect(() => {
+    if (!activeObj) return;
+    const isBuy = actionType.startsWith('BUY');
+    const intent = isBuy ? 'OPEN_LONG' : 'OPEN_SHORT';
+    const qty = lots * activeObj.lot_size;
+    const params = new URLSearchParams({
+      trading_symbol: activeObj.trading_symbol,
+      transaction_type: isBuy ? 'BUY' : 'SELL',
+      intent,
+      quantity: String(qty),
+      order_type: orderType,
+      price: String(limitPrice || 0),
+    });
+    apiRequest(`/api/trading/order-preview?${params.toString()}`)
+      .then(setPreview)
+      .catch(() => {});
+  }, [activeObj?.trading_symbol, actionType, lots, orderType, limitPrice]);
 
   const submitPaperOrder = async () => {
     if (!activeObj) return;
@@ -85,54 +104,54 @@ export const PaperTrading: React.FC = () => {
     await refreshCoreData();
   };
 
+  const maxLots = activeObj && preview?.max_qty ? Math.max(0, Math.floor(preview.max_qty / activeObj.lot_size)) : 20;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-amber-400" /> Paper Trading Virtual Desk (Simulated)
+          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-amber-500" /> Paper Trading Virtual Desk (Simulated)
           </h1>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-terminal-muted">
             Strictly isolated from real brokers. Simulates bid-ask spread, slippage, Indian STT/brokerage/GST, and SL/Target monitoring.
           </p>
         </div>
-        <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-300">
+        <span className="px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-500">
           VIRTUAL FUNDS ONLY
         </span>
       </div>
 
-      {/* Virtual Account Cards */}
       {acct && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Starting Capital</div>
-            <div className="mt-1 text-base font-bold font-mono text-white">₹{acct.starting_balance.toLocaleString('en-IN')}</div>
+          <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Starting Capital</div>
+            <div className="mt-1 text-base font-bold font-mono text-terminal-fg">₹{acct.starting_balance.toLocaleString('en-IN')}</div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Available Virtual Cash</div>
-            <div className="mt-1 text-base font-bold font-mono text-emerald-400">₹{acct.available_balance.toLocaleString('en-IN')}</div>
+          <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Available Virtual Cash</div>
+            <div className="mt-1 text-base font-bold font-mono text-emerald-500">₹{acct.available_balance.toLocaleString('en-IN')}</div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Used Margin</div>
-            <div className="mt-1 text-base font-bold font-mono text-amber-300">₹{acct.used_margin.toLocaleString('en-IN')}</div>
+          <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Used Margin</div>
+            <div className="mt-1 text-base font-bold font-mono text-amber-500">₹{acct.used_margin.toLocaleString('en-IN')}</div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Realized Paper P&L</div>
-            <div className={`mt-1 text-base font-bold font-mono ${acct.realized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+          <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Realized Paper P&L</div>
+            <div className={`mt-1 text-base font-bold font-mono ${acct.realized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
               ₹{acct.realized_pnl.toLocaleString('en-IN')}
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#111827] border border-[#23304A]">
-            <div className="text-slate-400">Simulated Charges</div>
-            <div className="mt-1 text-base font-bold font-mono text-slate-300">₹{acct.total_charges.toLocaleString('en-IN')}</div>
+          <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
+            <div className="text-terminal-muted">Simulated Charges</div>
+            <div className="mt-1 text-base font-bold font-mono text-terminal-muted">₹{acct.total_charges.toLocaleString('en-IN')}</div>
           </div>
         </div>
       )}
 
       <div className="grid md:grid-cols-2 gap-4">
-        {/* 4 Distinct Option Actions Ticket */}
-        <div className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-3 text-xs">
-          <h3 className="text-sm font-semibold text-white">Simulated Options Order Ticket</h3>
+        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
+          <h3 className="text-sm font-semibold text-terminal-fg">Simulated Options Order Ticket</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {[
               { id: 'BUY_CE', label: 'Buy Call (CE)', color: 'bg-emerald-600' },
@@ -144,7 +163,7 @@ export const PaperTrading: React.FC = () => {
                 key={a.id}
                 onClick={() => setActionType(a.id as any)}
                 className={`py-2 rounded-lg font-semibold ${
-                  actionType === a.id ? `${a.color} text-white` : 'bg-[#0B1120] border border-[#23304A] text-slate-300'
+                  actionType === a.id ? `${a.color} text-white` : 'bg-terminal-bg border border-terminal-border text-terminal-muted'
                 }`}
               >
                 {a.label}
@@ -154,11 +173,11 @@ export const PaperTrading: React.FC = () => {
 
           <div className="space-y-2.5">
             <div>
-              <label className="text-slate-400 block mb-1">Select Option Contract</label>
+              <label className="text-terminal-muted block mb-1">Select Option Contract</label>
               <select
                 value={activeObj?.trading_symbol || ''}
                 onChange={(e) => setSelectedContract(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white font-mono"
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
               >
                 {filteredContracts.map((c) => (
                   <option key={c.trading_symbol} value={c.trading_symbol}>
@@ -170,66 +189,87 @@ export const PaperTrading: React.FC = () => {
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="text-slate-400 block mb-1">Lots ({activeObj?.lot_size || 75}/lot)</label>
+                <label className="text-terminal-muted block mb-1">Lots ({activeObj?.lot_size || 75}/lot)</label>
                 <input
                   type="number"
                   min={1}
                   value={lots}
-                  onChange={(e) => setLots(Math.max(1, Number(e.target.value)))}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white font-mono"
+                  onChange={(e) => {
+                    const v = Math.max(1, Number(e.target.value));
+                    setLots(maxLots > 0 ? Math.min(v, maxLots) : v);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
                 />
               </div>
               <div>
-                <label className="text-slate-400 block mb-1">Order Type</label>
-                <select value={orderType} onChange={(e) => setOrderType(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white">
+                <label className="text-terminal-muted block mb-1">Order Type</label>
+                <select value={orderType} onChange={(e) => setOrderType(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg">
                   <option value="MARKET">MARKET</option>
                   <option value="LIMIT">LIMIT</option>
                 </select>
               </div>
               <div>
-                <label className="text-slate-400 block mb-1">Limit Price</label>
+                <label className="text-terminal-muted block mb-1">Limit Price</label>
                 <input
                   type="number"
                   disabled={orderType === 'MARKET'}
                   value={limitPrice}
                   onChange={(e) => setLimitPrice(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white font-mono disabled:opacity-40"
+                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono disabled:opacity-40"
                 />
               </div>
             </div>
 
+            {preview && (
+              <div className="flex flex-wrap justify-between gap-1 text-[11px] text-terminal-muted">
+                <span>
+                  Max allowed now: <strong className="text-terminal-fg">{preview.max_qty} qty</strong> (limit ₹
+                  {Number(preview.max_capital_exposure).toLocaleString('en-IN')} exposure)
+                </span>
+                <span className="font-mono">Margin: ₹{Number(preview.margin_required).toLocaleString('en-IN')}</span>
+              </div>
+            )}
+
+            {preview && !preview.within_limits && preview.blockers?.length > 0 && (
+              <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-[11px] text-red-400 space-y-1">
+                {preview.blockers.map((b: string, idx: number) => (
+                  <div key={idx}>{b}</div>
+                ))}
+              </div>
+            )}
+
             <button
               onClick={submitPaperOrder}
-              className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold"
+              disabled={!preview?.within_limits}
+              className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Execute Simulated {actionType} ({lots * (activeObj?.lot_size || 75)} qty)
             </button>
             {feedback && (
-              <div className="p-2.5 rounded bg-[#0B1120] border border-[#23304A] text-slate-200">{feedback}</div>
+              <div className="p-2.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">{feedback}</div>
             )}
           </div>
         </div>
 
-        {/* Account Configuration & Reset */}
-        <div className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-3 text-xs">
-          <h3 className="text-sm font-semibold text-white">Virtual Account Configuration & Reset</h3>
+        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
+          <h3 className="text-sm font-semibold text-terminal-fg">Virtual Account Configuration & Reset</h3>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-slate-400 block mb-1">Virtual Starting Capital (₹)</label>
+              <label className="text-terminal-muted block mb-1">Virtual Starting Capital (₹)</label>
               <input
                 type="number"
                 value={resetBalance}
                 onChange={(e) => setResetBalance(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white font-mono"
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
               />
             </div>
             <div>
-              <label className="text-slate-400 block mb-1">Simulated Slippage (bps)</label>
+              <label className="text-terminal-muted block mb-1">Simulated Slippage (bps)</label>
               <input
                 type="number"
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-lg bg-[#0B1120] border border-[#23304A] text-white font-mono"
+                className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
               />
             </div>
           </div>
@@ -239,9 +279,9 @@ export const PaperTrading: React.FC = () => {
           >
             <RefreshCw className="w-3.5 h-3.5" /> Reset Virtual Account
           </button>
-          <p className="text-slate-400 leading-relaxed">
+          <p className="text-terminal-muted leading-relaxed">
             Note: Uncovered short option sales (Sell Call / Sell Put) are blocked by default in Risk Management unless explicitly enabled by you.
-            Open paper positions count: <strong className="text-white">{portfolioSummary?.open_positions?.length ?? 0}</strong>.
+            Open paper positions count: <strong className="text-terminal-fg">{portfolioSummary?.open_positions?.length ?? 0}</strong>.
           </p>
         </div>
       </div>

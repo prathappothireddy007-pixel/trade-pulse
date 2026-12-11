@@ -1,14 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createChart, IChartApi, ISeriesApi, LineStyle, SeriesMarker, Time } from 'lightweight-charts';
-import {
-  Camera,
-  Maximize2,
-  Minimize2,
-  Plus,
-  Trash2,
-  SlidersHorizontal,
-} from 'lucide-react';
+import { Camera, Maximize2, Minimize2, Plus, Trash2, SlidersHorizontal } from 'lucide-react';
 import { apiRequest } from '../../services/api';
+import { useAppStore } from '../../store/useAppStore';
 import { CandleItem, PositionItem } from '../../types';
 
 interface FinancialChartProps {
@@ -48,9 +42,9 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
   openPositions = [],
   height = 460,
 }) => {
+  const { theme, marketStatus } = useAppStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
 
   const [candles, setCandles] = useState<CandleItem[]>([]);
   const [freshness, setFreshness] = useState<any>(null);
@@ -64,6 +58,8 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
   const [crosshairInfo, setCrosshairInfo] = useState<CandleItem | null>(null);
   const [patterns, setPatterns] = useState<any[]>([]);
   const [rsiLatest, setRsiLatest] = useState<number | null>(null);
+
+  const replayActive = marketStatus?.replay_active ?? false;
 
   const fetchChartData = async () => {
     try {
@@ -88,7 +84,9 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
   useEffect(() => {
     fetchChartData();
-    const timer = window.setInterval(fetchChartData, 4000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) fetchChartData();
+    }, 6000);
     return () => clearInterval(timer);
   }, [symbol, interval, chartType]);
 
@@ -97,24 +95,25 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
     const el = containerRef.current;
     const h = fullscreen ? window.innerHeight - 160 : chartHeight;
+    const isLight = theme === 'light';
 
     const chart = createChart(el, {
       width: el.clientWidth,
       height: h,
       layout: {
-        background: { color: '#0B1120' },
-        textColor: '#94A3B8',
+        background: { color: isLight ? '#FFFFFF' : '#0B1120' },
+        textColor: isLight ? '#334155' : '#94A3B8',
         fontFamily: 'JetBrains Mono, monospace',
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: 'rgba(35, 48, 74, 0.45)' },
-        horzLines: { color: 'rgba(35, 48, 74, 0.45)' },
+        vertLines: { color: isLight ? 'rgba(203, 213, 225, 0.55)' : 'rgba(35, 48, 74, 0.45)' },
+        horzLines: { color: isLight ? 'rgba(203, 213, 225, 0.55)' : 'rgba(35, 48, 74, 0.45)' },
       },
       crosshair: { mode: 1 },
-      rightPriceScale: { borderColor: '#23304A' },
+      rightPriceScale: { borderColor: isLight ? '#CBD5E1' : '#23304A' },
       timeScale: {
-        borderColor: '#23304A',
+        borderColor: isLight ? '#CBD5E1' : '#23304A',
         timeVisible: true,
         secondsVisible: false,
       },
@@ -150,9 +149,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
         candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close }))
       );
     }
-    mainSeriesRef.current = series;
 
-    // Volume histogram
     const volSeries = chart.addHistogramSeries({
       priceFormat: { type: 'volume' },
       priceScaleId: '',
@@ -166,7 +163,6 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       }))
     );
 
-    // Pattern Markers
     if (showPatterns && patterns.length > 0 && (chartType === 'candlestick' || chartType === 'heikin_ashi')) {
       const markers: SeriesMarker<Time>[] = patterns
         .filter((p) => p.time)
@@ -182,7 +178,6 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       series.setMarkers(markers);
     }
 
-    // Session high/low & Opening Range markings
     if (showSessionLevels && candles.length > 10) {
       const recent = candles.slice(-75);
       const prevHigh = Math.max(...recent.map((c) => c.high));
@@ -193,12 +188,10 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       series.createPriceLine({ price: orbHigh, color: '#F59E0B', lineWidth: 1, lineStyle: LineStyle.Dotted, title: 'ORB High' });
     }
 
-    // User horizontal drawings
     horizontalLines.forEach((lvl, idx) => {
       series.createPriceLine({ price: lvl, color: '#38BDF8', lineWidth: 1, lineStyle: LineStyle.Solid, title: `S/R #${idx + 1}` });
     });
 
-    // Entry / SL / Target lines for active positions matching symbol
     openPositions
       .filter((p) => p.underlying_symbol === symbol || p.trading_symbol === symbol)
       .forEach((p) => {
@@ -209,7 +202,6 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
         }
       });
 
-    // Indicator Overlays
     const loadOverlays = async () => {
       const specs = OVERLAY_OPTIONS.filter((o) => activeOverlays.includes(o.id)).map((o) => ({
         key: o.id,
@@ -273,7 +265,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       window.removeEventListener('resize', handleResize);
       chart.remove();
     };
-  }, [candles, chartType, activeOverlays, showPatterns, showSessionLevels, horizontalLines, fullscreen, chartHeight]);
+  }, [candles, chartType, activeOverlays, showPatterns, showSessionLevels, horizontalLines, fullscreen, chartHeight, theme]);
 
   const exportScreenshot = () => {
     if (!chartRef.current) return;
@@ -291,35 +283,39 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
   return (
     <div
-      className={`rounded-xl border border-[#23304A] bg-[#111827] overflow-hidden ${
+      className={`rounded-xl border border-terminal-border bg-terminal-surface overflow-hidden ${
         fullscreen ? 'fixed inset-3 z-50 flex flex-col' : ''
       }`}
     >
       {/* Toolbar */}
-      <div className="px-3 py-2 border-b border-[#23304A] flex flex-wrap items-center justify-between gap-2 bg-[#161F33]">
+      <div className="px-3 py-2 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 bg-terminal-card">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-bold text-white">{symbol}</span>
-          <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[11px] font-mono font-semibold">
+          <span className="text-sm font-bold text-terminal-fg">{symbol}</span>
+          <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-500 text-[11px] font-mono font-semibold">
             {interval}
           </span>
           {freshness && (
             <span
               className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                freshness.is_fresh ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300'
+                !replayActive
+                  ? 'bg-terminal-bg text-terminal-muted border border-terminal-border'
+                  : freshness.is_fresh
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'bg-red-500/20 text-red-500'
               }`}
             >
-              {freshness.status} ({freshness.provider})
+              {!replayActive ? 'Session closed - replay paused' : `${freshness.status} (${freshness.provider})`}
             </span>
           )}
 
           {/* Intervals */}
-          <div className="flex flex-wrap items-center gap-0.5 bg-[#0B1120] p-0.5 rounded-lg border border-[#23304A]">
+          <div className="flex flex-wrap items-center gap-0.5 bg-terminal-bg p-0.5 rounded-lg border border-terminal-border">
             {INTERVALS.map((tf) => (
               <button
                 key={tf}
                 onClick={() => onIntervalChange(tf)}
                 className={`px-2 py-0.5 rounded text-[11px] font-mono ${
-                  interval === tf ? 'bg-blue-600 text-white font-semibold' : 'text-slate-400 hover:text-white'
+                  interval === tf ? 'bg-blue-600 text-white font-semibold' : 'text-terminal-muted hover:text-terminal-fg'
                 }`}
               >
                 {tf}
@@ -327,11 +323,10 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
             ))}
           </div>
 
-          {/* Chart Types */}
           <select
             value={chartType}
             onChange={(e) => onChartTypeChange(e.target.value)}
-            className="px-2 py-1 rounded-lg bg-[#0B1120] border border-[#23304A] text-xs text-slate-200"
+            className="px-2 py-1 rounded-lg bg-terminal-bg border border-terminal-border text-xs text-terminal-fg"
           >
             {CHART_TYPES.map((ct) => (
               <option key={ct.id} value={ct.id}>
@@ -341,12 +336,11 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           </select>
         </div>
 
-        {/* Actions */}
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => setShowPatterns((v) => !v)}
             className={`px-2 py-1 rounded text-[11px] border ${
-              showPatterns ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'border-slate-700 text-slate-400'
+              showPatterns ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'border-terminal-border text-terminal-muted'
             }`}
           >
             Patterns
@@ -354,14 +348,14 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           <button
             onClick={() => setShowSessionLevels((v) => !v)}
             className={`px-2 py-1 rounded text-[11px] border ${
-              showSessionLevels ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'border-slate-700 text-slate-400'
+              showSessionLevels ? 'bg-amber-500/15 border-amber-500/40 text-amber-500' : 'border-terminal-border text-terminal-muted'
             }`}
           >
             Session H/L
           </button>
           <button
             onClick={exportScreenshot}
-            className="p-1.5 rounded bg-[#0B1120] border border-[#23304A] text-slate-300 hover:text-white"
+            className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
             title="Export Chart PNG"
           >
             <Camera className="w-3.5 h-3.5" />
@@ -369,7 +363,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           {!fullscreen && (
             <button
               onClick={() => setChartHeight((h) => (h >= 600 ? 420 : h + 90))}
-              className="p-1.5 rounded bg-[#0B1120] border border-[#23304A] text-slate-300 hover:text-white"
+              className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
               title="Resize Chart Height"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -377,7 +371,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           )}
           <button
             onClick={() => setFullscreen((f) => !f)}
-            className="p-1.5 rounded bg-[#0B1120] border border-[#23304A] text-slate-300 hover:text-white"
+            className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
             title="Toggle Fullscreen Chart"
           >
             {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -385,8 +379,8 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
         </div>
       </div>
 
-      {/* Indicator Pills + OHLC Readout + Price Line Drawing */}
-      <div className="px-3 py-1.5 border-b border-[#23304A] flex flex-wrap items-center justify-between gap-2 text-[11px] bg-[#0E1525]">
+      {/* Indicator Pills + Drawing */}
+      <div className="px-3 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 text-[11px] bg-terminal-bg">
         <div className="flex flex-wrap items-center gap-1.5">
           {OVERLAY_OPTIONS.map((o) => {
             const active = activeOverlays.includes(o.id);
@@ -395,7 +389,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
                 key={o.id}
                 onClick={() => toggleOverlay(o.id)}
                 className={`px-2 py-0.5 rounded border transition ${
-                  active ? 'bg-slate-800 text-white border-slate-500' : 'text-slate-400 border-slate-800 hover:text-slate-200'
+                  active ? 'bg-terminal-card text-terminal-fg border-blue-500/50' : 'text-terminal-muted border-terminal-border hover:text-terminal-fg'
                 }`}
               >
                 <span className="inline-block w-2 h-2 rounded-full mr-1" style={{ backgroundColor: o.color }} />
@@ -404,20 +398,19 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
             );
           })}
           {rsiLatest !== null && (
-            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-200">
-              RSI(14): <strong className={rsiLatest > 70 ? 'text-red-400' : rsiLatest < 30 ? 'text-emerald-400' : 'text-blue-400'}>{rsiLatest.toFixed(1)}</strong>
+            <span className="px-2 py-0.5 rounded bg-terminal-card border border-terminal-border font-mono text-terminal-fg">
+              RSI(14): <strong className={rsiLatest > 70 ? 'text-red-500' : rsiLatest < 30 ? 'text-emerald-500' : 'text-blue-500'}>{rsiLatest.toFixed(1)}</strong>
             </span>
           )}
         </div>
 
-        {/* Drawing Horizontal S/R Line */}
         <div className="flex items-center gap-1">
           <input
             type="number"
             value={lineInput}
             onChange={(e) => setLineInput(e.target.value)}
             placeholder="Draw S/R price..."
-            className="w-28 px-2 py-0.5 rounded bg-[#0B1120] border border-[#23304A] text-xs font-mono text-white"
+            className="w-28 px-2 py-0.5 rounded bg-terminal-surface border border-terminal-border text-xs font-mono text-terminal-fg"
           />
           <button
             onClick={() => {
@@ -435,7 +428,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           {horizontalLines.length > 0 && (
             <button
               onClick={() => setHorizontalLines([])}
-              className="p-1 rounded bg-slate-800 text-red-400"
+              className="p-1 rounded bg-terminal-card text-red-500"
               title="Clear Drawings"
             >
               <Trash2 className="w-3 h-3" />
@@ -444,32 +437,36 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
         </div>
       </div>
 
-      {/* OHLCV Live Bar */}
+      {/* OHLCV Readout */}
       {crosshairInfo && (
-        <div className="px-3 py-1 bg-[#0B1120] border-b border-[#23304A]/60 flex flex-wrap items-center gap-4 text-[11px] font-mono text-slate-300">
+        <div className="px-3 py-1 bg-terminal-bg border-b border-terminal-border flex flex-wrap items-center gap-4 text-[11px] font-mono text-terminal-muted">
           <span>
-            O <strong className="text-white">{crosshairInfo.open}</strong>
+            O <strong className="text-terminal-fg">{crosshairInfo.open}</strong>
           </span>
           <span>
-            H <strong className="text-emerald-400">{crosshairInfo.high}</strong>
+            H <strong className="text-emerald-500">{crosshairInfo.high}</strong>
           </span>
           <span>
-            L <strong className="text-red-400">{crosshairInfo.low}</strong>
+            L <strong className="text-red-500">{crosshairInfo.low}</strong>
           </span>
           <span>
-            C <strong className={crosshairInfo.close >= crosshairInfo.open ? 'text-emerald-400' : 'text-red-400'}>{crosshairInfo.close}</strong>
+            C <strong className={crosshairInfo.close >= crosshairInfo.open ? 'text-emerald-500' : 'text-red-500'}>{crosshairInfo.close}</strong>
           </span>
           <span>
-            Vol <strong className="text-slate-200">{crosshairInfo.volume.toLocaleString('en-IN')}</strong>
+            Vol <strong className="text-terminal-fg">{crosshairInfo.volume.toLocaleString('en-IN')}</strong>
           </span>
-          <span className="text-slate-400">
-            {crosshairInfo.is_completed ? 'Completed Candle' : 'Forming Candle (Live)'}
+          <span className={!replayActive ? 'text-terminal-muted' : crosshairInfo.is_completed ? 'text-terminal-muted' : 'text-amber-500 font-semibold'}>
+            {!replayActive
+              ? 'Session closed - replay paused'
+              : crosshairInfo.is_completed
+              ? 'Completed Candle'
+              : 'Forming Candle (Live)'}
           </span>
         </div>
       )}
 
       {/* Chart Canvas */}
-      <div ref={containerRef} className="w-full flex-1 bg-[#0B1120]" />
+      <div ref={containerRef} className="w-full flex-1 bg-terminal-bg" />
     </div>
   );
 };

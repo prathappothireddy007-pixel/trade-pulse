@@ -15,23 +15,34 @@ class Base(DeclarativeBase):
 
 
 def _build_engine(db_url: str):
-    connect_args = {}
+    if not db_url:
+        raise RuntimeError("DATABASE_URL is required on Vercel.")
     if db_url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
-    engine = create_engine(
-        db_url,
-        connect_args=connect_args,
-        pool_pre_ping=True,
-        future=True,
-    )
-    if db_url.startswith("sqlite"):
+        engine = create_engine(
+            db_url,
+            connect_args={"check_same_thread": False},
+            pool_pre_ping=True,
+            future=True,
+        )
+
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragma(dbapi_connection, connection_record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
-    return engine
+
+        return engine
+
+    # PostgreSQL serverless-friendly pool configuration
+    return create_engine(
+        db_url,
+        pool_pre_ping=True,
+        pool_size=3,
+        max_overflow=2,
+        pool_recycle=300,
+        future=True,
+    )
 
 
 engine = _build_engine(settings.DATABASE_URL)

@@ -56,32 +56,31 @@ export const BrokerConnections: React.FC = () => {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-lg font-bold text-white flex items-center gap-2">
-          <Plug className="w-5 h-5 text-blue-400" /> Authorized Broker Connections
+        <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
+          <Plug className="w-5 h-5 text-blue-500" /> Authorized Broker Connections
         </h1>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-terminal-muted">
           Credentials are encrypted at rest with Fernet AES-128 and never exposed to frontend code. Passwords/PINs/OTPs are never stored.
         </p>
       </div>
 
-      {msg && <div className="p-3 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-200">{msg}</div>}
+      {msg && <div className="p-3 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-500">{msg}</div>}
 
-      {/* Connected Brokers */}
       <div className="grid md:grid-cols-2 gap-3">
         {connections.map((c) => (
-          <div key={c.id} className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-2 text-xs">
+          <div key={c.id} className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-bold text-white">{c.display_name}</div>
-                <div className="text-slate-400">Client: {c.client_id_masked || '-'}</div>
+                <div className="text-sm font-bold text-terminal-fg">{c.display_name}</div>
+                <div className="text-terminal-muted">Client: {c.client_id_masked || '-'}</div>
               </div>
-              <span className={`px-2 py-0.5 rounded font-semibold ${c.status === 'CONNECTED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+              <span className={`px-2 py-0.5 rounded font-semibold ${c.status === 'CONNECTED' ? 'bg-emerald-500/20 text-emerald-500' : 'bg-amber-500/20 text-amber-500'}`}>
                 {c.status}
               </span>
             </div>
-            <p className="text-slate-300">{c.notes}</p>
+            <p className="text-terminal-muted">{c.notes}</p>
             {c.broker_name !== 'SIMULATED' && (
-              <button onClick={() => revoke(c.id)} className="flex items-center gap-1 px-2.5 py-1 rounded bg-red-600/80 text-white font-semibold">
+              <button onClick={() => revoke(c.id)} className="flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 text-white font-semibold">
                 <Trash2 className="w-3.5 h-3.5" /> Revoke Access
               </button>
             )}
@@ -89,16 +88,15 @@ export const BrokerConnections: React.FC = () => {
         ))}
       </div>
 
-      {/* Configure Real Broker Form */}
-      <div className="p-4 rounded-xl bg-[#111827] border border-[#23304A] space-y-3 text-xs">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <Lock className="w-4 h-4 text-emerald-400" /> Connect Authorized Indian Stock Broker API
+      <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
+        <div className="flex items-center gap-2 text-sm font-semibold text-terminal-fg">
+          <Lock className="w-4 h-4 text-emerald-500" /> Connect Authorized Indian Stock Broker API
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
           <div>
-            <label className="text-slate-400 block mb-1">Broker</label>
-            <select value={brokerName} onChange={(e) => setBrokerName(e.target.value)} className="w-full px-3 py-2 rounded bg-[#0B1120] border border-[#23304A] text-white">
+            <label className="text-terminal-muted block mb-1">Broker</label>
+            <select value={brokerName} onChange={(e) => setBrokerName(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
               {Object.entries(supported)
                 .filter(([k]) => k !== 'SIMULATED')
                 .map(([k, v]: [string, any]) => (
@@ -107,35 +105,35 @@ export const BrokerConnections: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="text-slate-400 block mb-1">Broker Client ID</label>
-            <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="e.g. AB1234" className="w-full px-3 py-2 rounded bg-[#0B1120] border border-[#23304A] text-white" />
+            <label className="text-terminal-muted block mb-1">Broker Client ID</label>
+            <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="e.g. AB1234" className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
           </div>
           <div>
-            <label className="text-slate-400 block mb-1">API Key / App ID</label>
-            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full px-3 py-2 rounded bg-[#0B1120] border border-[#23304A] text-white" />
+            <label className="text-terminal-muted block mb-1">API Key / App ID</label>
+            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
           </div>
           <div>
-            <label className="text-slate-400 block mb-1">API Secret / Token</label>
-            <input type="password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} className="w-full px-3 py-2 rounded bg-[#0B1120] border border-[#23304A] text-white" />
+            <label className="text-terminal-muted block mb-1">API Secret / Token</label>
+            <input type="password" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
           </div>
         </div>
 
         {supported[brokerName] && (
-          <div className="p-3 rounded-lg bg-[#0B1120] border border-[#23304A] text-slate-300 space-y-1">
-            <div className="font-semibold text-amber-300 flex items-center gap-1">
+          <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg space-y-1">
+            <div className="font-semibold text-amber-500 flex items-center gap-1">
               <ShieldCheck className="w-4 h-4" /> Official Auth & SEBI Regulatory Requirements
             </div>
             <div>Auth Flow: {supported[brokerName].auth_method}</div>
-            <div>Compliance: {supported[brokerName].sebi_notes}</div>
+            <div className="text-terminal-muted">Compliance: {supported[brokerName].sebi_notes}</div>
           </div>
         )}
 
         <div className="flex flex-wrap gap-4">
-          <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+          <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
             <input type="checkbox" checked={sebiChecked} onChange={(e) => setSebiChecked(e.target.checked)} />
             SEBI/Exchange Retail Algo Compliance Verified
           </label>
-          <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+          <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
             <input type="checkbox" checked={ipChecked} onChange={(e) => setIpChecked(e.target.checked)} />
             Static IP Whitelisted with Broker
           </label>

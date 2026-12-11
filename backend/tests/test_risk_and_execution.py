@@ -12,7 +12,7 @@ from app.models.user import User
 
 def test_risk_blocks_uncovered_short_expired_stale_and_live(db_session):
     user = db_session.query(User).filter(User.username == "trader").first()
-    opt = db_session.query(Instrument).filter(Instrument.instrument_type == "CE").first()
+    opt = db_session.query(Instrument).filter(Instrument.instrument_type == "CE", Instrument.is_active == True).first()
 
     # 1. Block uncovered short option by default
     d1 = risk_engine.evaluate_order_risk(
@@ -56,23 +56,27 @@ def test_risk_blocks_uncovered_short_expired_stale_and_live(db_session):
 
 
 def test_paper_order_lifecycle_idempotency_and_sl_exit(db_session):
+    from app.engines.options_engine import select_smart_option_contract
     user = db_session.query(User).filter(User.username == "trader").first()
-    opt = db_session.query(Instrument).filter(Instrument.instrument_type == "CE").first()
+    sel = select_smart_option_contract(db_session, "NIFTY 50", "CE", moneyness_pref="ATM")["selected"]
+    assert sel is not None
+    opt_sym = sel["trading_symbol"]
+    opt_lot = sel["lot_size"]
 
     cid = f"IDEM-{uuid.uuid4().hex[:8]}"
     o1 = order_engine.submit_order(
-        db_session, user.id, opt.trading_symbol, "BUY", opt.lot_size, "PAPER", "MARKET", intent="OPEN_LONG", client_order_id=cid, reason="Unit test open"
+        db_session, user.id, opt_sym, "BUY", opt_lot, "PAPER", "MARKET", intent="OPEN_LONG", client_order_id=cid, reason="Unit test open"
     )
-    assert o1.status == "FULLY_FILLED"
+    assert o1.status == "FULLY_FILLED", o1.rejection_reason
     assert o1.is_simulated is True
 
     # Idempotent retry returns exact same order without double fill
     o2 = order_engine.submit_order(
-        db_session, user.id, opt.trading_symbol, "BUY", opt.lot_size, "PAPER", "MARKET", intent="OPEN_LONG", client_order_id=cid, reason="Duplicate retry"
+        db_session, user.id, opt_sym, "BUY", opt_lot, "PAPER", "MARKET", intent="OPEN_LONG", client_order_id=cid, reason="Duplicate retry"
     )
     assert o1.id == o2.id
 
-    pos = db_session.query(Position).filter(Position.user_id == user.id, Position.trading_symbol == opt.trading_symbol, Position.status == "OPEN").first()
+    pos = db_session.query(Position).filter(Position.user_id == user.id, Position.trading_symbol == opt_sym, Position.status == "OPEN").first()
     assert pos is not None
 
     # Pause new automated entries -> protective SL monitor must STILL exit position when SL triggers!

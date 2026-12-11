@@ -1,4 +1,5 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 import math
 from typing import Any, Optional
 
@@ -6,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.market_hours import now_ist
 from app.engines.market_data import market_data_engine
-from app.models.market import Instrument
+from app.models.market import Instrument, MarketTick
+from app.models.trading import Order
 
 RISK_FREE_RATE = 0.065  # 6.5% RBI T-bill / MIBOR proxy, documented assumption
 
@@ -31,7 +33,7 @@ def black_scholes_greeks(
     Theoretical European Black-Scholes-Merton price & Greeks.
     Clearly labeled as theoretical using documented assumptions (r=6.5%, continuous compounding, zero dividend).
     """
-    t = max(time_to_expiry_years, 1.0 / (365.0 * 24.0))  # floor 1 hour
+    t = max(time_to_expiry_years, 1.0 / (365.0 * 24.0))
     sigma = max(iv, 0.01)
     sqrt_t = math.sqrt(t)
     d1 = (math.log(max(spot, 1e-6) / max(strike, 1e-6)) + (rate + 0.5 * sigma * sigma) * t) / (sigma * sqrt_t)
@@ -48,7 +50,7 @@ def black_scholes_greeks(
         theta_annual = -(spot * _norm_pdf(d1) * sigma) / (2.0 * sqrt_t) + rate * strike * math.exp(-rate * t) * _norm_cdf(-d2)
 
     gamma = _norm_pdf(d1) / (spot * sigma * sqrt_t)
-    vega = spot * _norm_pdf(d1) * sqrt_t / 100.0  # per 1% IV change
+    vega = spot * _norm_pdf(d1) * sqrt_t / 100.0
     theta_daily = theta_annual / 365.0
 
     return {
@@ -70,7 +72,6 @@ def implied_volatility_approx(
     time_to_expiry_years: float,
     option_type: str,
 ) -> float:
-    """Bisection solver for implied volatility from option premium."""
     intrinsic = max(0.0, spot - strike) if option_type.upper() == "CE" else max(0.0, strike - spot)
     if market_price <= intrinsic + 0.05:
         return 0.14
@@ -90,11 +91,12 @@ def get_option_chain(
     underlying_symbol: str = "NIFTY 50",
     expiry_date: Optional[date] = None,
     strikes_around_atm: int = 8,
-    moneyness_filter: str = "ALL",  # ALL | ATM | ITM | OTM
+    moneyness_filter: str = "ALL",
 ) -> dict[str, Any]:
     u_inst = db.query(Instrument).filter(Instrument.symbol == underlying_symbol, Instrument.instrument_type.in_(["INDEX", "EQ"])).first()
     u_quote = market_data_engine.get_quote(u_inst.trading_symbol if u_inst else underlying_symbol)
     spot = float(u_quote["ltp"]) if u_quote else 24250.0
+    strike_interval = float(u_inst.strike_interval) if (u_inst and u_inst.strike_interval) else 50.0
 
     q = db.query(Instrument).filter(
         Instrument.underlying_symbol == underlying_symbol,
@@ -109,6 +111,8 @@ def get_option_chain(
             "available_expiries": [],
             "selected_expiry": None,
             "atm_strike": None,
+            "strikes_are_stale": False,
+            "note": None,
             "pcr_oi": None,
             "pcr_volume": None,
             "pcr_methodology": "Total Put OI / Total Call OI across displayed expiry contracts.",
@@ -117,7 +121,10 @@ def get_option_chain(
             "is_simulated": True,
         }
 
-    expiries = sorted({o.expiry_date for o in all_opts if o.expiry_date is not None})
+    today = now_ist().date()
+    expiries = sorted({o.expiry_date for o in all_opts if o.expiry_date is not None and o.expiry_date >= today})
+    if not expiries:
+        expiries = sorted({o.expiry_date for o in all_opts if o.expiry_date is not None})
     selected_expiry = expiry_date if (expiry_date and expiry_date in expiries) else expiries[0]
 
     expiry_opts = [o for o in all_opts if o.expiry_date == selected_expiry]
@@ -125,11 +132,17 @@ def get_option_chain(
     atm_strike = min(strikes, key=lambda s: abs(s - spot)) if strikes else spot
     atm_idx = strikes.index(atm_strike) if atm_strike in strikes else 0
 
+    strikes_are_stale = abs(atm_strike - spot) > (1.5 * strike_interval)
+    stale_note = (
+        f"Displayed strikes are centered at {atm_strike:,.0f}, which is more than 1.5 strike intervals away from spot ₹{spot:,.2f}. Click 'Refresh strikes' to center the chain on live spot."
+        if strikes_are_stale
+        else None
+    )
+
     lo_idx = max(0, atm_idx - strikes_around_atm)
     hi_idx = min(len(strikes), atm_idx + strikes_around_atm + 1)
     display_strikes = strikes[lo_idx:hi_idx]
 
-    today = now_ist().date()
     days_to_exp = max(1, (selected_expiry - today).days)
     t_years = days_to_exp / 365.0
 
@@ -210,10 +223,13 @@ def get_option_chain(
         "underlying_symbol": underlying_symbol,
         "exchange": u_inst.exchange if u_inst else "NSE",
         "spot_price": round(spot, 2),
+        "strike_interval": strike_interval,
         "available_expiries": [e.isoformat() for e in expiries],
         "selected_expiry": selected_expiry.isoformat(),
         "days_to_expiry": days_to_exp,
         "atm_strike": atm_strike,
+        "strikes_are_stale": strikes_are_stale,
+        "note": stale_note,
         "total_ce_oi": total_ce_oi,
         "total_pe_oi": total_pe_oi,
         "pcr_oi": pcr_oi,
@@ -226,11 +242,159 @@ def get_option_chain(
     }
 
 
+def refresh_option_strikes(db: Session, underlying_symbol: str) -> dict[str, Any]:
+    """
+    Rebuild active option strikes around the current live spot (spot +/- 20 * strike_interval).
+    Never deletes option instruments that have orders; sets is_active = False instead.
+    """
+    u_inst = db.query(Instrument).filter(Instrument.symbol == underlying_symbol, Instrument.instrument_type.in_(["INDEX", "EQ"])).first()
+    if not u_inst:
+        raise ValueError(f"Unknown underlying symbol: {underlying_symbol}")
+
+    u_quote = market_data_engine.get_quote(u_inst.trading_symbol)
+    spot = float(u_quote["ltp"]) if u_quote else 24250.0
+    step = float(u_inst.strike_interval or 50.0)
+    lot = u_inst.lot_size or 75
+    opt_exch = "BFO" if u_inst.exchange == "BSE" else "NFO"
+
+    today = now_ist().date()
+    existing_opts = db.query(Instrument).filter(
+        Instrument.underlying_symbol == underlying_symbol,
+        Instrument.instrument_type.in_(["CE", "PE"]),
+    ).all()
+    expiries = sorted({o.expiry_date for o in existing_opts if o.expiry_date and o.expiry_date >= today})
+    if not expiries:
+        # Default next 2 weekly expiries
+        target_wd = 1 if underlying_symbol in ("FINNIFTY", "SENSEX") else 3
+        days_ahead = (target_wd - today.weekday()) % 7 or 7
+        exp1 = today + timedelta(days=days_ahead)
+        expiries = [exp1, exp1 + timedelta(days=7)]
+
+    # Mark existing option instruments inactive (never delete instruments with orders)
+    ordered_syms = {
+        row[0]
+        for row in db.query(Order.trading_symbol).distinct().all()
+    }
+    for opt in existing_opts:
+        opt.is_active = False
+
+    atm = round(spot / step) * step
+    desired_strikes = [int(atm + m * step) for m in range(-20, 21) if (atm + m * step) > 0]
+    now = now_ist()
+    activated_count = 0
+
+    by_key = {(o.expiry_date, int(o.strike_price or 0), o.instrument_type): o for o in existing_opts}
+
+    for exp in expiries[:2]:
+        exp_code = exp.strftime("%d%b").upper()
+        t_yrs = max(1, (exp - today).days) / 365.0
+        for m_idx, strike in enumerate(desired_strikes):
+            m = m_idx - 20
+            for opt_type in ("CE", "PE"):
+                tsym = f"{underlying_symbol.replace(' ', '')}{exp_code}{strike}{opt_type}"
+                existing = by_key.get((exp, strike, opt_type))
+                if existing:
+                    existing.is_active = True
+                    inst_obj = existing
+                else:
+                    inst_obj = Instrument(
+                        symbol=underlying_symbol,
+                        trading_symbol=tsym,
+                        name=f"{underlying_symbol} {exp.isoformat()} {strike} {opt_type}",
+                        exchange=opt_exch,
+                        segment="OPTIDX",
+                        underlying_symbol=underlying_symbol,
+                        instrument_type=opt_type,
+                        expiry_date=exp,
+                        strike_price=Decimal(str(strike)),
+                        lot_size=lot,
+                        tick_size=Decimal("0.05"),
+                        strike_interval=Decimal(str(step)),
+                        is_fo_eligible=True,
+                        is_active=True,
+                        source="INSTRUMENT_MASTER",
+                    )
+                    db.add(inst_obj)
+                    db.flush()
+
+                iv = 0.145 + abs(m) * 0.008
+                bs = black_scholes_greeks(spot, strike, t_yrs, iv, opt_type)
+                prem = max(2.5, bs["theoretical_price"])
+                oi_base = int(max(50000, 1800000 * math.exp(-0.18 * abs(m))))
+                vol_base = int(max(1200, oi_base * 0.45))
+
+                has_tick = db.query(MarketTick).filter(MarketTick.trading_symbol == inst_obj.trading_symbol).first()
+                if not has_tick:
+                    db.add(MarketTick(
+                        trading_symbol=inst_obj.trading_symbol,
+                        exchange=opt_exch,
+                        ltp=Decimal(str(round(prem, 2))),
+                        open_price=Decimal(str(round(prem * 0.96, 2))),
+                        high_price=Decimal(str(round(prem * 1.08, 2))),
+                        low_price=Decimal(str(round(prem * 0.91, 2))),
+                        prev_close=Decimal(str(round(prem * 0.95, 2))),
+                        volume=vol_base,
+                        open_interest=oi_base,
+                        oi_change=int(oi_base * 0.08 * (1 if m % 2 == 0 else -0.4)),
+                        bid_price=Decimal(str(max(0.05, round(prem - 0.15, 2)))),
+                        ask_price=Decimal(str(round(prem + 0.15, 2))),
+                        bid_qty=lot * 12,
+                        ask_qty=lot * 12,
+                        provider="HISTORICAL_REPLAY",
+                        is_simulated=True,
+                        timestamp=now,
+                    ))
+                activated_count += 1
+
+    db.commit()
+    # Populate quotes for newly created/activated options without overwriting live in-memory underlying quotes
+    for opt_sym in [f"{underlying_symbol.replace(' ', '')}{exp.strftime('%d%b').upper()}{s}{ot}" for exp in expiries[:2] for s in desired_strikes for ot in ("CE", "PE")]:
+        if opt_sym not in market_data_engine._latest_quotes:
+            tick = db.query(MarketTick).filter(MarketTick.trading_symbol == opt_sym).order_by(MarketTick.timestamp.desc()).first()
+            inst_row = db.query(Instrument).filter(Instrument.trading_symbol == opt_sym).first()
+            if tick and inst_row:
+                ltp_v = float(tick.ltp)
+                prev_v = float(tick.prev_close)
+                chg = ltp_v - prev_v
+                pct = (chg / prev_v * 100.0) if prev_v else 0.0
+                market_data_engine._latest_quotes[opt_sym] = {
+                    "trading_symbol": inst_row.trading_symbol,
+                    "symbol": inst_row.symbol,
+                    "name": inst_row.name,
+                    "exchange": inst_row.exchange,
+                    "segment": inst_row.segment,
+                    "instrument_type": inst_row.instrument_type,
+                    "ltp": round(ltp_v, 2),
+                    "change": round(chg, 2),
+                    "change_pct": round(pct, 2),
+                    "open": float(tick.open_price),
+                    "high": float(tick.high_price),
+                    "low": float(tick.low_price),
+                    "prev_close": prev_v,
+                    "volume": tick.volume,
+                    "open_interest": tick.open_interest,
+                    "oi_change": tick.oi_change,
+                    "bid_price": float(tick.bid_price or round(ltp_v * 0.9995, 2)),
+                    "ask_price": float(tick.ask_price or round(ltp_v * 1.0005, 2)),
+                    "bid_qty": tick.bid_qty or inst_row.lot_size * 5,
+                    "ask_qty": tick.ask_qty or inst_row.lot_size * 5,
+                    "trend": "SIDEWAYS",
+                    "timestamp": now.isoformat(),
+                    "provider": "HISTORICAL_REPLAY",
+                    "is_simulated": True,
+                    "freshness": "FRESH",
+                    "session_frozen": not market_data_engine.is_replay_active(),
+                }
+    return {
+        "underlying_symbol": underlying_symbol,
+        "spot_price": round(spot, 2),
+        "atm_strike": atm,
+        "activated_contracts": activated_count,
+        "preserved_ordered_contracts": len(ordered_syms),
+    }
+
+
 def calculate_option_payoff(legs: list[dict], spot_price: float, price_range_pct: float = 0.08) -> dict[str, Any]:
-    """
-    Compute expiry payoff diagram & breakevens for 1 or multi-leg options positions.
-    Each leg: {option_type: CE|PE, side: BUY|SELL, strike: float, premium: float, quantity: int}
-    """
     if not legs:
         return {"points": [], "max_profit": 0, "max_loss": 0, "breakevens": []}
     lo = spot_price * (1.0 - price_range_pct)
@@ -273,8 +437,8 @@ def calculate_option_payoff(legs: list[dict], spot_price: float, price_range_pct
 def select_smart_option_contract(
     db: Session,
     underlying_symbol: str,
-    option_type: str,  # CE | PE
-    moneyness_pref: str = "ATM",  # ATM | ITM | OTM
+    option_type: str,
+    moneyness_pref: str = "ATM",
     strike_distance: int = 0,
     expiry_pref: str = "NEAREST",
     min_premium: float = 10.0,
@@ -284,10 +448,6 @@ def select_smart_option_contract(
     max_spread_pct: float = 2.5,
     min_days_to_expiry: int = 0,
 ) -> dict[str, Any]:
-    """
-    Selects the best matching option contract from the instrument master & live quotes,
-    explicitly documenting why candidates were selected or rejected.
-    """
     chain = get_option_chain(db, underlying_symbol=underlying_symbol, strikes_around_atm=12)
     if not chain["rows"]:
         return {"selected": None, "rejected": [], "reason": f"No active option contracts found in instrument master for {underlying_symbol}."}
@@ -302,7 +462,6 @@ def select_smart_option_contract(
             "reason": f"Nearest expiry {sel_exp} has {days_rem} days remaining, below minimum {min_days_to_expiry} days.",
         }
 
-    spot = chain["spot_price"]
     atm_strike = chain["atm_strike"]
     candidates = []
     rejected = []
@@ -324,9 +483,8 @@ def select_smart_option_contract(
         if spread_pct > max_spread_pct:
             reasons.append(f"Bid-ask spread {spread_pct:.2f}% > max {max_spread_pct}%")
 
-        # Check moneyness preference
         if moneyness_pref == "ATM" and not row["is_atm"]:
-            pass  # score by distance
+            pass
         elif moneyness_pref == "ITM" and leg["moneyness"] != "ITM":
             reasons.append(f"Contract is {leg['moneyness']}, expected ITM")
         elif moneyness_pref == "OTM" and leg["moneyness"] != "OTM":
@@ -335,7 +493,6 @@ def select_smart_option_contract(
         if reasons:
             rejected.append({"trading_symbol": leg["trading_symbol"], "strike": strike, "reasons": reasons})
         else:
-            # Score closeness to desired strike step distance
             strikes_sorted = [r["strike_price"] for r in chain["rows"]]
             atm_i = strikes_sorted.index(atm_strike) if atm_strike in strikes_sorted else 0
             cur_i = strikes_sorted.index(strike)

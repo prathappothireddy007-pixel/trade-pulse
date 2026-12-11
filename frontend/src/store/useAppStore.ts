@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiRequest, getAuthToken, setAuthToken } from '../services/api';
+import { ConnectionMode } from '../services/ws';
 import {
   AlertItem,
   MarketStatus,
@@ -8,6 +9,19 @@ import {
   TradingMode,
   UserInfo,
 } from '../types';
+
+function readStoredTheme(): 'dark' | 'light' {
+  const saved = localStorage.getItem('tp_theme');
+  return saved === 'light' ? 'light' : 'dark';
+}
+
+function applyThemeToDocument(theme: 'dark' | 'light'): void {
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  document.documentElement.classList.toggle('light', theme === 'light');
+}
+
+// Apply stored theme immediately before first paint
+applyThemeToDocument(readStoredTheme());
 
 interface AppState {
   user: UserInfo | null;
@@ -21,7 +35,7 @@ interface AppState {
   fontSize: 'compact' | 'normal' | 'large';
   sidebarCollapsed: boolean;
   mobileMenuOpen: boolean;
-  wsConnected: boolean;
+  connectionMode: ConnectionMode;
   assistantOpen: boolean;
   notificationsOpen: boolean;
   marketStatus: MarketStatus | null;
@@ -39,7 +53,7 @@ interface AppState {
   setFontSize: (sz: 'compact' | 'normal' | 'large') => void;
   toggleSidebar: () => void;
   setMobileMenuOpen: (open: boolean) => void;
-  setWsConnected: (connected: boolean) => void;
+  setConnectionMode: (mode: ConnectionMode) => void;
   setAssistantOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
 
@@ -61,12 +75,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   activePage: 'overview',
   selectedSymbol: 'NIFTY 50',
   selectedTimeframe: '5m',
-  theme: 'dark',
+  theme: readStoredTheme(),
   language: 'en',
   fontSize: 'normal',
   sidebarCollapsed: false,
   mobileMenuOpen: false,
-  wsConnected: false,
+  connectionMode: 'polling',
   assistantOpen: false,
   notificationsOpen: false,
   marketStatus: null,
@@ -80,34 +94,45 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
   setSelectedTimeframe: (tf) => set({ selectedTimeframe: tf }),
   setTheme: (theme) => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme === 'light');
+    localStorage.setItem('tp_theme', theme);
+    applyThemeToDocument(theme);
     set({ theme });
+    if (get().isAuthenticated) {
+      apiRequest('/api/settings/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ theme }),
+      }).catch(() => {});
+    }
   },
   setLanguage: (language) => set({ language }),
   setFontSize: (fontSize) => set({ fontSize }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setMobileMenuOpen: (mobileMenuOpen) => set({ mobileMenuOpen }),
-  setWsConnected: (wsConnected) => set({ wsConnected }),
+  setConnectionMode: (connectionMode) => set({ connectionMode }),
   setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
   setNotificationsOpen: (notificationsOpen) => set({ notificationsOpen }),
 
   bootstrapSession: async () => {
+    const initialTheme = readStoredTheme();
+    applyThemeToDocument(initialTheme);
     const token = getAuthToken();
     if (!token) {
-      set({ authLoading: false, isAuthenticated: false });
+      set({ authLoading: false, isAuthenticated: false, theme: initialTheme });
       return;
     }
     try {
       const user = await apiRequest<UserInfo>('/api/auth/me');
+      const effectiveTheme = localStorage.getItem('tp_theme')
+        ? readStoredTheme()
+        : (user.theme || 'dark');
+      applyThemeToDocument(effectiveTheme);
       set({
         user,
         isAuthenticated: true,
         authLoading: false,
-        theme: user.theme || 'dark',
+        theme: effectiveTheme,
         language: user.language || 'en',
       });
-      get().setTheme(user.theme || 'dark');
       await get().refreshCoreData();
     } catch {
       setAuthToken(null);
@@ -120,14 +145,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       method: 'POST',
     });
     setAuthToken(res.access_token);
+    const t = readStoredTheme();
+    applyThemeToDocument(t);
     set({
       user: res.user,
       isAuthenticated: true,
       authLoading: false,
-      theme: res.user.theme || 'dark',
+      theme: t,
       language: res.user.language || 'en',
     });
-    get().setTheme(res.user.theme || 'dark');
     await get().refreshCoreData();
   },
 
@@ -137,14 +163,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       body: JSON.stringify({ username, password }),
     });
     setAuthToken(res.access_token);
+    const t = localStorage.getItem('tp_theme') ? readStoredTheme() : (res.user.theme || 'dark');
+    applyThemeToDocument(t);
     set({
       user: res.user,
       isAuthenticated: true,
       authLoading: false,
-      theme: res.user.theme || 'dark',
+      theme: t,
       language: res.user.language || 'en',
     });
-    get().setTheme(res.user.theme || 'dark');
     await get().refreshCoreData();
   },
 

@@ -1,6 +1,5 @@
 from decimal import Decimal
-from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -28,6 +27,24 @@ class BacktestReq(BaseModel):
     stop_loss_pct: float = Field(default=1.5, ge=0.1, le=50.0)
     target_pct: float = Field(default=3.0, ge=0.1, le=100.0)
     walk_forward_split: float = Field(default=0.7, ge=0.5, le=0.9)
+
+
+@router.get("/data-info")
+def backtest_data_info(
+    symbol: str = Query("NIFTY 50"),
+    interval: str = Query("5m"),
+    db: Session = Depends(get_db),
+):
+    candles = market_data_engine.get_candles(db, symbol, interval, limit=500)
+    days = len({c["start_time"][:10] for c in candles})
+    return {
+        "trading_symbol": symbol,
+        "interval": interval,
+        "data_bars": len(candles),
+        "data_days": days,
+        "start_date": candles[0]["start_time"][:10] if candles else None,
+        "end_date": candles[-1]["start_time"][:10] if candles else None,
+    }
 
 
 @router.post("/run")
@@ -80,7 +97,7 @@ def execute_backtest(req: BacktestReq, current_user: User = Depends(get_current_
         winning_trades=res["winning_trades"],
         losing_trades=res["losing_trades"],
         win_rate=Decimal(str(res["win_rate"])),
-        profit_factor=Decimal(str(res["profit_factor"])),
+        profit_factor=Decimal(str(res["profit_factor"] or 0)),
         max_drawdown_pct=Decimal(str(res["max_drawdown_pct"])),
         metrics_json=res,
     )
@@ -93,8 +110,10 @@ def execute_backtest(req: BacktestReq, current_user: User = Depends(get_current_
 @router.get("/history")
 def backtest_history(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.query(BacktestResult).filter(BacktestResult.user_id == current_user.id).order_by(BacktestResult.created_at.desc()).limit(30).all()
-    return [
-        {
+    out = []
+    for r in rows:
+        metrics = r.metrics_json or {}
+        out.append({
             "id": r.id,
             "strategy_name": r.strategy_name,
             "trading_symbol": r.trading_symbol,
@@ -105,13 +124,15 @@ def backtest_history(current_user: User = Depends(get_current_user), db: Session
             "return_pct": float(r.return_pct),
             "total_trades": r.total_trades,
             "win_rate": float(r.win_rate),
-            "profit_factor": float(r.profit_factor),
+            "profit_factor": metrics.get("profit_factor"),
             "max_drawdown_pct": float(r.max_drawdown_pct),
+            "data_days": metrics.get("data_days"),
+            "data_bars": metrics.get("data_bars"),
+            "sample_warning": metrics.get("sample_warning"),
             "created_at": to_ist(r.created_at).isoformat() if r.created_at else None,
-            "metrics": r.metrics_json,
-        }
-        for r in rows
-    ]
+            "metrics": metrics,
+        })
+    return out
 
 
 @router.get("/{backtest_id}/export/csv")
