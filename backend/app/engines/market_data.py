@@ -100,6 +100,7 @@ class MarketDataEngine:
         latest_by_sym = self._latest_ticks_map(db)
         now = now_ist()
         frozen = not self.is_replay_active(now)
+        saw_real_feed = False
         for inst in instruments:
             latest_tick = latest_by_sym.get(inst.trading_symbol)
             if latest_tick:
@@ -108,6 +109,10 @@ class MarketDataEngine:
                 change = ltp - prev_close
                 pct = (change / prev_close * 100.0) if prev_close else 0.0
                 ts_val = to_ist(latest_tick.timestamp)
+                prov = latest_tick.provider or "HISTORICAL_REPLAY"
+                is_sim = bool(latest_tick.is_simulated)
+                if not is_sim and inst.instrument_type in ("INDEX", "EQ"):
+                    saw_real_feed = True
                 self._latest_quotes[inst.trading_symbol] = {
                     "trading_symbol": inst.trading_symbol,
                     "symbol": inst.symbol,
@@ -131,11 +136,13 @@ class MarketDataEngine:
                     "ask_qty": latest_tick.ask_qty or inst.lot_size * 5,
                     "trend": "BULLISH" if pct > 0.25 else ("BEARISH" if pct < -0.25 else "SIDEWAYS"),
                     "timestamp": ts_val.isoformat(),
-                    "provider": "HISTORICAL_REPLAY",
-                    "is_simulated": True,
-                    "freshness": "FROZEN" if frozen else "FRESH",
+                    "provider": prov,
+                    "is_simulated": is_sim,
+                    "freshness": ("SYNCED_CLOSE" if not is_sim else "FROZEN") if frozen else "FRESH",
                     "session_frozen": frozen,
                 }
+        if saw_real_feed:
+            self._provider_name = "YAHOO_FINANCE"
         if self._last_tick_ist is None and self._latest_quotes:
             self._last_tick_ist = now
 

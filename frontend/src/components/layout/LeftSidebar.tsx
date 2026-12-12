@@ -57,7 +57,9 @@ export const LeftSidebar: React.FC = () => {
     setMobileMenuOpen,
     language,
     user,
+    brokerConnections,
   } = useAppStore();
+  const activeLiveBroker = brokerConnections.find((b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED');
 
   const renderList = (collapsed: boolean) => (
     <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
@@ -109,7 +111,7 @@ export const LeftSidebar: React.FC = () => {
               <div>
                 <div className="text-sm font-bold text-terminal-fg">TradePulse Pro</div>
                 <div className="text-[10px] text-terminal-muted">
-                  Mode: {user?.trading_mode || 'PAPER'} · Broker: Sim Paper
+                  Mode: {user?.trading_mode || 'PAPER'} · Broker: {activeLiveBroker ? activeLiveBroker.display_name : 'Sim Paper'}
                 </div>
               </div>
               <button onClick={() => setMobileMenuOpen(false)} className="p-1 text-terminal-muted">

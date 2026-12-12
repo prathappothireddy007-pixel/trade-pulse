@@ -75,7 +75,8 @@ def _provision_user_workspace(db: Session, user: User, is_demo: bool = False) ->
     wl = Watchlist(user_id=user.id, name="Indian Indices & Leaders", is_default=True)
     db.add(wl)
     db.flush()
-    for idx_ord, sym in enumerate(["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX", "RELIANCE", "HDFCBANK", "TCS"]):
+    from app.seed import DEFAULT_WATCHLIST_SYMBOLS
+    for idx_ord, sym in enumerate(DEFAULT_WATCHLIST_SYMBOLS):
         db.add(WatchlistItem(watchlist_id=wl.id, trading_symbol=sym, sort_order=idx_ord, is_favorite=(idx_ord < 4)))
 
     for tpl in EDUCATIONAL_TEMPLATES:

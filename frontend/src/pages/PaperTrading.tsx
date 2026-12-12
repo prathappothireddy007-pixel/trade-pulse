@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { RefreshCw, Wallet } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 export const PaperTrading: React.FC = () => {
-  const { refreshCoreData, portfolioSummary } = useAppStore();
+  const { refreshCoreData, portfolioSummary, user, changeTradingMode } = useAppStore();
   const [acct, setAcct] = useState<any>(null);
   const [options, setOptions] = useState<any[]>([]);
   const [selectedContract, setSelectedContract] = useState('');
@@ -15,6 +16,7 @@ export const PaperTrading: React.FC = () => {
   const [preview, setPreview] = useState<any>(null);
   const [resetBalance, setResetBalance] = useState(1000000);
   const [slippageBps, setSlippageBps] = useState(5);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const load = async () => {
@@ -95,13 +97,19 @@ export const PaperTrading: React.FC = () => {
   };
 
   const resetAccount = async () => {
-    await apiRequest('/api/trading/paper-account/reset', {
-      method: 'POST',
-      body: JSON.stringify({ starting_balance: resetBalance, slippage_bps: slippageBps, brokerage_per_order: 20 }),
-    });
-    setFeedback(`Virtual paper account reset to ₹${resetBalance.toLocaleString('en-IN')}.`);
-    await load();
-    await refreshCoreData();
+    try {
+      await apiRequest('/api/trading/paper-account/reset', {
+        method: 'POST',
+        body: JSON.stringify({ starting_balance: resetBalance, slippage_bps: slippageBps, brokerage_per_order: 20 }),
+      });
+      setConfirmReset(false);
+      setFeedback(`Virtual paper account reset to ₹${resetBalance.toLocaleString('en-IN')}.`);
+      await load();
+      await refreshCoreData();
+    } catch (err: any) {
+      setConfirmReset(false);
+      setFeedback(`Reset failed: ${err.message}`);
+    }
   };
 
   const maxLots = activeObj && preview?.max_qty ? Math.max(0, Math.floor(preview.max_qty / activeObj.lot_size)) : 20;
@@ -121,6 +129,18 @@ export const PaperTrading: React.FC = () => {
           VIRTUAL FUNDS ONLY
         </span>
       </div>
+
+      {user?.trading_mode === 'OBSERVATION' && (
+        <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-400 flex flex-wrap items-center justify-between gap-2">
+          <span>You are currently in Observation Mode, so order placement is disabled.</span>
+          <button
+            onClick={() => changeTradingMode('PAPER', false)}
+            className="px-3 py-1 rounded bg-amber-500 text-slate-950 font-semibold"
+          >
+            Switch to Paper Trading Mode
+          </button>
+        </div>
+      )}
 
       {acct && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
@@ -274,7 +294,7 @@ export const PaperTrading: React.FC = () => {
             </div>
           </div>
           <button
-            onClick={resetAccount}
+            onClick={() => setConfirmReset(true)}
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Reset Virtual Account
@@ -285,6 +305,16 @@ export const PaperTrading: React.FC = () => {
           </p>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmReset}
+        danger
+        title="Confirm Paper Account Reset"
+        description={`Reset virtual capital to ₹${resetBalance.toLocaleString('en-IN')}? Any open simulated paper positions will be closed.`}
+        confirmLabel="Confirm Reset"
+        onCancel={() => setConfirmReset(false)}
+        onConfirm={resetAccount}
+      />
     </div>
   );
 };

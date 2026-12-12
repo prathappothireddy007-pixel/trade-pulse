@@ -25,6 +25,7 @@ const emptyCondition = (): StrategyCondition => ({
 
 export const StrategyBuilder: React.FC = () => {
   const [strategies, setStrategies] = useState<StrategyItem[]>([]);
+  const [instruments, setInstruments] = useState<any[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState('My Custom 5m Options Strategy');
   const [description, setDescription] = useState('Custom rule-based strategy on 5m candles.');
@@ -35,12 +36,16 @@ export const StrategyBuilder: React.FC = () => {
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
-    const res = await apiRequest<StrategyItem[]>('/api/strategies');
+    const [res, insts] = await Promise.all([
+      apiRequest<StrategyItem[]>('/api/strategies'),
+      apiRequest<any[]>('/api/market/instruments'),
+    ]);
     setStrategies(res);
+    setInstruments(insts);
   };
 
   useEffect(() => {
-    load().catch(() => {});
+    load().catch((err) => setMsg({ type: 'err', text: err.message }));
   }, []);
 
   const loadIntoEditor = (s: StrategyItem) => {
@@ -82,9 +87,26 @@ export const StrategyBuilder: React.FC = () => {
   };
 
   const duplicate = async (id: number) => {
-    const copy = await apiRequest<StrategyItem>(`/api/strategies/${id}/duplicate`, { method: 'POST' });
-    await load();
-    loadIntoEditor(copy);
+    try {
+      const copy = await apiRequest<StrategyItem>(`/api/strategies/${id}/duplicate`, { method: 'POST' });
+      await load();
+      loadIntoEditor(copy);
+      setMsg({ type: 'ok', text: `Cloned strategy "${copy.name}".` });
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err.message });
+    }
+  };
+
+  const deleteStrat = async (s: StrategyItem) => {
+    if (!window.confirm(`Delete strategy "${s.name}"?`)) return;
+    try {
+      await apiRequest(`/api/strategies/${s.id}`, { method: 'DELETE' });
+      if (editingId === s.id) setEditingId(null);
+      setMsg({ type: 'ok', text: `Deleted "${s.name}".` });
+      await load();
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err.message });
+    }
   };
 
   const exportJson = () => {
@@ -178,15 +200,29 @@ export const StrategyBuilder: React.FC = () => {
               </div>
               <div className="mt-1 flex items-center justify-between text-[10px] text-terminal-muted">
                 <span>{s.underlying_symbol} · {s.timeframe} · {s.trade_direction}</span>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    duplicate(s.id);
-                  }}
-                  className="text-blue-500 hover:underline inline-flex items-center gap-0.5"
-                >
-                  <Copy className="w-3 h-3" /> Clone
-                </button>
+                <div className="inline-flex items-center gap-2">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      duplicate(s.id);
+                    }}
+                    className="text-blue-500 hover:underline inline-flex items-center gap-0.5"
+                  >
+                    <Copy className="w-3 h-3" /> Clone
+                  </button>
+                  {!s.is_template && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteStrat(s);
+                      }}
+                      className="text-red-500 hover:underline inline-flex items-center gap-0.5"
+                      title="Delete Strategy"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -201,12 +237,12 @@ export const StrategyBuilder: React.FC = () => {
             <div>
               <label className="text-terminal-muted block mb-1">Underlying Instrument</label>
               <select value={underlying} onChange={(e) => setUnderlying(e.target.value)} className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg">
-                <option value="NIFTY 50">NIFTY 50</option>
-                <option value="BANKNIFTY">BANKNIFTY</option>
-                <option value="FINNIFTY">FINNIFTY</option>
-                <option value="SENSEX">SENSEX</option>
-                <option value="RELIANCE">RELIANCE</option>
-                <option value="HDFCBANK">HDFCBANK</option>
+                {instruments.length === 0 && <option value="NIFTY 50">NIFTY 50</option>}
+                {instruments.map((inst) => (
+                  <option key={inst.trading_symbol} value={inst.trading_symbol}>
+                    {inst.trading_symbol} — {inst.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div>

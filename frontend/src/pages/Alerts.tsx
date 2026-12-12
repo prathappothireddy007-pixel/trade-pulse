@@ -6,13 +6,19 @@ import { useAppStore } from '../store/useAppStore';
 export const Alerts: React.FC = () => {
   const { alerts, refreshCoreData } = useAppStore();
   const [rules, setRules] = useState<any[]>([]);
+  const [instruments, setInstruments] = useState<any[]>([]);
   const [symbol, setSymbol] = useState('NIFTY 50');
   const [condition, setCondition] = useState<'ABOVE' | 'BELOW'>('ABOVE');
-  const [targetPrice, setTargetPrice] = useState(24400);
+  const [targetPrice, setTargetPrice] = useState(25000);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const loadRules = async () => {
-    const res = await apiRequest('/api/alerts/price-rules');
+    const [res, insts] = await Promise.all([
+      apiRequest('/api/alerts/price-rules'),
+      apiRequest('/api/market/instruments'),
+    ]);
     setRules(res);
+    setInstruments(insts);
   };
 
   useEffect(() => {
@@ -20,20 +26,31 @@ export const Alerts: React.FC = () => {
   }, []);
 
   const addRule = async () => {
-    await apiRequest('/api/alerts/price-rules', {
-      method: 'POST',
-      body: JSON.stringify({ trading_symbol: symbol, condition, target_price: targetPrice }),
-    });
-    await loadRules();
+    setMsg(null);
+    try {
+      await apiRequest('/api/alerts/price-rules', {
+        method: 'POST',
+        body: JSON.stringify({ trading_symbol: symbol, condition, target_price: targetPrice }),
+      });
+      setMsg({ ok: true, text: `Created price alert for ${symbol} (${condition} ₹${targetPrice}).` });
+      await loadRules();
+    } catch (err: any) {
+      setMsg({ ok: false, text: err.message });
+    }
   };
 
   const delRule = async (id: number) => {
-    await apiRequest(`/api/alerts/price-rules/${id}`, { method: 'DELETE' });
-    await loadRules();
+    try {
+      await apiRequest(`/api/alerts/price-rules/${id}`, { method: 'DELETE' });
+      await loadRules();
+    } catch (err: any) {
+      setMsg({ ok: false, text: err.message });
+    }
   };
 
   const markAllRead = async () => {
     await apiRequest('/api/alerts/read-all', { method: 'POST' });
+    setMsg({ ok: true, text: 'All notifications marked read.' });
     await refreshCoreData();
   };
 
@@ -53,10 +70,28 @@ export const Alerts: React.FC = () => {
         </button>
       </div>
 
+      {msg && (
+        <div className={`p-2.5 rounded-lg border text-xs ${msg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-400'}`}>
+          {msg.text}
+        </div>
+      )}
+
       <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border flex flex-wrap items-end gap-3 text-xs">
         <div>
-          <label className="text-terminal-muted block mb-1">Symbol</label>
-          <input value={symbol} onChange={(e) => setSymbol(e.target.value)} className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
+          <label className="text-terminal-muted block mb-1">Symbol ({instruments.length})</label>
+          <input
+            list="alert-symbols-list"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+            className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
+          />
+          <datalist id="alert-symbols-list">
+            {instruments.map((i) => (
+              <option key={i.trading_symbol} value={i.trading_symbol}>
+                {i.name}
+              </option>
+            ))}
+          </datalist>
         </div>
         <div>
           <label className="text-terminal-muted block mb-1">Condition</label>

@@ -24,6 +24,7 @@ _last_serverless_step = 0.0
 @router.get("/status")
 def market_status():
     s = get_market_status()
+    is_sim = market_data_engine._provider_name == "HISTORICAL_REPLAY"
     return {
         "ist_now": s.ist_now,
         "ist_date": s.ist_date,
@@ -37,9 +38,26 @@ def market_status():
         "feed_interrupted": market_data_engine.is_interrupted(),
         "replay_active": market_data_engine.is_replay_active(),
         "last_tick_ist": market_data_engine.last_tick_ist,
-        "data_provider": "HISTORICAL_REPLAY",
-        "is_simulated_feed": True,
+        "data_provider": market_data_engine._provider_name,
+        "is_simulated_feed": is_sim,
     }
+
+
+@router.post("/sync-live")
+async def sync_live_market_data(
+    symbols: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.engines.live_feed import collect_live_market_data
+
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
+    try:
+        return await collect_live_market_data(db, symbols=sym_list)
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Live market data sync failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Live market data sync failed: {exc}")
 
 
 @router.get("/instruments")
@@ -105,8 +123,8 @@ def get_quotes(symbols: Optional[str] = Query(None), db: Session = Depends(get_d
         all_q = [q for q in all_q if q["instrument_type"] in ("INDEX", "EQ")]
     return {
         "feed_interrupted": market_data_engine.is_interrupted(),
-        "is_simulated": True,
-        "provider": "HISTORICAL_REPLAY",
+        "is_simulated": market_data_engine._provider_name == "HISTORICAL_REPLAY",
+        "provider": market_data_engine._provider_name,
         "quotes": all_q,
     }
 
@@ -253,11 +271,13 @@ def run_scanner(
 def get_watchlists(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     wls = db.query(Watchlist).filter(Watchlist.user_id == current_user.id).all()
     if not wls:
-        wl = Watchlist(user_id=current_user.id, name="Default Watchlist", is_default=True)
+        wl = Watchlist(user_id=current_user.id, name="Indian Indices & Leaders", is_default=True)
         db.add(wl)
         db.flush()
-        for idx, sym in enumerate(["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX", "RELIANCE"]):
-            db.add(WatchlistItem(watchlist_id=wl.id, trading_symbol=sym, sort_order=idx, is_favorite=(idx == 0)))
+        from app.seed import DEFAULT_WATCHLIST_SYMBOLS
+        for idx, sym in enumerate(DEFAULT_WATCHLIST_SYMBOLS):
+            if db.query(Instrument).filter(Instrument.trading_symbol == sym).first():
+                db.add(WatchlistItem(watchlist_id=wl.id, trading_symbol=sym, sort_order=idx, is_favorite=(idx < 4)))
         db.commit()
         wls = [wl]
     out = []
@@ -284,6 +304,59 @@ class WatchlistAddReq(BaseModel):
 class WatchlistReorderReq(BaseModel):
     watchlist_id: int
     ordered_symbols: list[str]
+
+
+class WatchlistCreateReq(BaseModel):
+    name: str
+
+
+class WatchlistBulkAddReq(BaseModel):
+    watchlist_id: int
+    symbols: list[str]
+
+
+@router.post("/watchlists/create")
+def create_watchlist(req: WatchlistCreateReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    clean_name = req.name.strip()[:80]
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Watchlist name is required.")
+    wl = Watchlist(user_id=current_user.id, name=clean_name, is_default=False)
+    db.add(wl)
+    db.commit()
+    db.refresh(wl)
+    return {"id": wl.id, "name": wl.name}
+
+
+@router.delete("/watchlists/{watchlist_id}")
+def delete_watchlist(watchlist_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    wl = db.query(Watchlist).filter(Watchlist.id == watchlist_id, Watchlist.user_id == current_user.id).first()
+    if not wl:
+        raise HTTPException(status_code=404, detail="Watchlist not found.")
+    if wl.is_default:
+        raise HTTPException(status_code=400, detail="Default watchlist cannot be deleted.")
+    db.delete(wl)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/watchlists/bulk-add")
+def bulk_add_to_watchlist(req: WatchlistBulkAddReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    wl = db.query(Watchlist).filter(Watchlist.id == req.watchlist_id, Watchlist.user_id == current_user.id).first()
+    if not wl:
+        raise HTTPException(status_code=404, detail="Watchlist not found.")
+    existing = {it.trading_symbol for it in wl.items}
+    added = 0
+    for sym in req.symbols:
+        clean = sym.strip()
+        if not clean or clean in existing:
+            continue
+        inst = db.query(Instrument).filter(Instrument.trading_symbol == clean).first()
+        if inst:
+            db.add(WatchlistItem(watchlist_id=wl.id, trading_symbol=clean, sort_order=len(wl.items) + added))
+            existing.add(clean)
+            added += 1
+    db.commit()
+    return {"added": added}
 
 
 @router.post("/watchlists/add")

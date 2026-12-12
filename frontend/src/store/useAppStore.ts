@@ -95,8 +95,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedSymbol: 'NIFTY 50',
   selectedTimeframe: '5m',
   theme: readStoredTheme(),
-  language: 'en',
-  fontSize: 'normal',
+  language: (localStorage.getItem('tp_language') === 'te' ? 'te' : 'en'),
+  fontSize: ((localStorage.getItem('tp_font_size') as 'compact' | 'normal' | 'large') || 'normal'),
   sidebarCollapsed: false,
   mobileMenuOpen: false,
   connectionMode: 'polling',
@@ -142,8 +142,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       }).catch(() => {});
     }
   },
-  setLanguage: (language) => set({ language }),
-  setFontSize: (fontSize) => set({ fontSize }),
+  setLanguage: (language) => {
+    localStorage.setItem('tp_language', language);
+    set({ language });
+  },
+  setFontSize: (fontSize) => {
+    localStorage.setItem('tp_font_size', fontSize);
+    set({ fontSize });
+  },
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setMobileMenuOpen: (mobileMenuOpen) => set({ mobileMenuOpen }),
   setConnectionMode: (connectionMode) => set({ connectionMode }),

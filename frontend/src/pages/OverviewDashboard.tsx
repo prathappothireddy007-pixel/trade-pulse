@@ -23,6 +23,7 @@ export const OverviewDashboard: React.FC = () => {
     recentOrders,
     openOrderTicket,
     brokerConnections,
+    marketStatus,
   } = useAppStore();
 
   const [chartType, setChartType] = useState('candlestick');
@@ -384,7 +385,9 @@ export const OverviewDashboard: React.FC = () => {
       <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border flex items-center gap-2 text-xs text-terminal-muted">
         <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
         <span>
-          Market quotes shown above come from the clearly labeled Historical Replay simulation feed until an authorized broker API is configured.
+          {marketStatus?.data_provider === 'YAHOO_FINANCE'
+            ? 'Equity & index prices shown above are collected via YAHOO_FINANCE public exchange charts (last session / intraday). Option chain contracts & Greeks remain simulated/theoretical until an authorized broker data feed is active.'
+            : 'Market quotes shown above come from the clearly labeled Historical Replay simulation feed until Live Sync or an authorized broker API is configured.'}{' '}
           Technical indicators and patterns are analytical tools, not guaranteed predictors.
         </span>
       </div>

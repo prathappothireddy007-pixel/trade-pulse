@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  RefreshCw,
   Search,
   Settings,
   Shield,
@@ -15,6 +16,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { apiRequest } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { TRANSLATIONS } from '../../i18n/translations';
 import { TradingMode } from '../../types';
@@ -37,12 +39,14 @@ export const TopBar: React.FC = () => {
     changeTradingMode,
     openPreliveModal,
     brokerConnections,
+    refreshCoreData,
     logout,
   } = useAppStore();
 
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [syncingFeed, setSyncingFeed] = useState(false);
   const [istClock, setIstClock] = useState('');
 
   useEffect(() => {
@@ -260,6 +264,27 @@ export const TopBar: React.FC = () => {
           </div>
 
           {renderConnectionPill()}
+
+          {/* Collect Live NSE/BSE Data */}
+          <button
+            onClick={async () => {
+              setSyncingFeed(true);
+              try {
+                await apiRequest('/api/market/sync-live', { method: 'POST' });
+                await refreshCoreData();
+              } catch {
+                // handled safely
+              } finally {
+                setSyncingFeed(false);
+              }
+            }}
+            disabled={syncingFeed}
+            className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600/15 border border-emerald-500/40 hover:bg-emerald-600/25 text-emerald-400 text-xs disabled:opacity-50"
+            title="Collect live/latest NSE & BSE prices and 5m candles"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingFeed ? 'animate-spin' : ''}`} />
+            <span className="hidden md:inline whitespace-nowrap">{syncingFeed ? 'Syncing...' : 'Live Sync'}</span>
+          </button>
 
           {/* Broker Status */}
           <button

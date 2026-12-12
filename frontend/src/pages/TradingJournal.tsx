@@ -4,15 +4,26 @@ import { apiRequest, downloadWithAuth } from '../services/api';
 
 export const TradingJournal: React.FC = () => {
   const [entries, setEntries] = useState<any[]>([]);
+  const [instruments, setInstruments] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<any>(null);
+  const [addingNote, setAddingNote] = useState(false);
+  const [noteSym, setNoteSym] = useState('NIFTY 50');
+  const [noteStrategy, setNoteStrategy] = useState('Manual Review');
+  const [notePrice, setNotePrice] = useState('25000');
+  const [noteReason, setNoteReason] = useState('Session observation');
+  const [noteComments, setNoteComments] = useState('');
   const [comments, setComments] = useState('');
   const [mistakes, setMistakes] = useState('');
   const [lessons, setLessons] = useState('');
 
   const load = async (q = '') => {
-    const res = await apiRequest(`/api/portfolio/journal${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const [res, insts] = await Promise.all([
+      apiRequest(`/api/portfolio/journal${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+      apiRequest('/api/market/instruments'),
+    ]);
     setEntries(res);
+    setInstruments(insts);
   };
 
   useEffect(() => {
@@ -34,19 +45,21 @@ export const TradingJournal: React.FC = () => {
     await load(search);
   };
 
-  const addManualNote = async () => {
+  const saveNewNote = async () => {
     await apiRequest('/api/portfolio/journal', {
       method: 'POST',
       body: JSON.stringify({
-        trading_symbol: 'NIFTY 50',
-        strategy_name: 'Manual Review',
-        entry_price: 24300,
+        trading_symbol: noteSym,
+        strategy_name: noteStrategy,
+        entry_price: Number(notePrice || 0),
         pnl: 0,
-        entry_reason: 'Session observation',
-        user_comments: 'Logged manual market note.',
+        entry_reason: noteReason,
+        user_comments: noteComments || 'Logged manual market note.',
         tags: ['REVIEW'],
       }),
     });
+    setAddingNote(false);
+    setNoteComments('');
     await load(search);
   };
 
@@ -71,7 +84,7 @@ export const TradingJournal: React.FC = () => {
             placeholder="Filter journal..."
             className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg"
           />
-          <button onClick={addManualNote} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">
+          <button onClick={() => setAddingNote(true)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold">
             <Plus className="w-3.5 h-3.5" /> Add Note
           </button>
           <button
@@ -124,6 +137,44 @@ export const TradingJournal: React.FC = () => {
           ))
         )}
       </div>
+
+      {addingNote && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-xl bg-terminal-surface border border-terminal-border p-4 space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-terminal-fg">New Trading Journal Note</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-terminal-muted block mb-1">Instrument</label>
+                <select value={noteSym} onChange={(e) => setNoteSym(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
+                  {instruments.map((i) => (
+                    <option key={i.trading_symbol} value={i.trading_symbol}>{i.trading_symbol}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-terminal-muted block mb-1">Reference Price (₹)</label>
+                <input type="number" value={notePrice} onChange={(e) => setNotePrice(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border font-mono" />
+              </div>
+            </div>
+            <div>
+              <label className="text-terminal-muted block mb-1">Strategy / Setup</label>
+              <input value={noteStrategy} onChange={(e) => setNoteStrategy(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border" />
+            </div>
+            <div>
+              <label className="text-terminal-muted block mb-1">Reason / Observation</label>
+              <input value={noteReason} onChange={(e) => setNoteReason(e.target.value)} className="w-full px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border" />
+            </div>
+            <div>
+              <label className="text-terminal-muted block mb-1">Detailed Notes</label>
+              <textarea value={noteComments} onChange={(e) => setNoteComments(e.target.value)} rows={2} className="w-full p-2 rounded bg-terminal-bg border border-terminal-border" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setAddingNote(false)} className="px-3 py-1.5 rounded bg-terminal-card border border-terminal-border">Cancel</button>
+              <button onClick={saveNewNote} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold">Save Note</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
