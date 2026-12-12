@@ -1,18 +1,30 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.market_hours import IST, now_ist, to_ist
+from app.core.market_hours import now_ist, to_ist
 from app.engines.market_data import market_data_engine
-from app.models.analytics import BrokerConnection
+from app.models.analytics import BacktestResult, BrokerConnection
 from app.models.market import Instrument
+from app.models.strategy import Strategy
 from app.models.trading import Order, PaperAccount, Position, RiskConfig
 
 settings = get_settings()
+
+LIVE_MODES = ("LIVE", "MANUAL_LIVE", "AUTO_LIVE")
+ALL_MODES = ("OBSERVATION", "SIGNAL", "PAPER", "MANUAL_LIVE", "AUTO_LIVE", "LIVE")
+
+
+def is_live_mode(mode: str) -> bool:
+    return (mode or "").upper() in LIVE_MODES
+
+
+def effective_execution_bucket(mode: str) -> str:
+    return "LIVE" if is_live_mode(mode) else "PAPER"
 
 
 @dataclass
@@ -66,6 +78,139 @@ class RiskEngine:
             tgt_price = max(Decimal("0.05"), (entry_price - tgt_offset).quantize(Decimal("0.05")))
         return sl_price, tgt_price
 
+    def get_active_live_broker(self, db: Session, user_id: int) -> Optional[BrokerConnection]:
+        return (
+            db.query(BrokerConnection)
+            .filter(
+                BrokerConnection.user_id == user_id,
+                BrokerConnection.broker_name != "SIMULATED",
+                BrokerConnection.is_enabled == True,
+                BrokerConnection.status == "CONNECTED",
+            )
+            .order_by(BrokerConnection.updated_at.desc())
+            .first()
+        )
+
+    def get_prelive_checklist(self, db: Session, user_id: int) -> dict[str, Any]:
+        cfg = self.get_or_create_config(db, user_id)
+        broker = self.get_active_live_broker(db, user_id)
+        any_broker = (
+            db.query(BrokerConnection)
+            .filter(BrokerConnection.user_id == user_id, BrokerConnection.broker_name != "SIMULATED")
+            .order_by(BrokerConnection.updated_at.desc())
+            .first()
+        )
+        b_ref = broker or any_broker
+        perms = (b_ref.permissions_json or {}) if b_ref else {}
+        funds = (b_ref.account_funds_json or {}) if b_ref else {}
+        now = now_ist()
+
+        token_valid = bool(
+            b_ref
+            and b_ref.status == "CONNECTED"
+            and b_ref.token_expires_at is not None
+            and to_ist(b_ref.token_expires_at) > now
+        )
+        inst_count = db.query(Instrument).filter(Instrument.is_active == True).count()
+        unknown_orders = (
+            db.query(Order)
+            .filter(Order.user_id == user_id, Order.execution_mode == "LIVE", Order.status == "UNKNOWN")
+            .count()
+        )
+        reconcile_ok = bool(cfg.live_reconciliation_ok and unknown_orders == 0)
+        bt_count = db.query(BacktestResult).filter(BacktestResult.user_id == user_id).count()
+        enabled_strats = db.query(Strategy).filter(Strategy.user_id == user_id, Strategy.is_enabled == True).count()
+        fresh_ok = not market_data_engine.is_interrupted() and len(market_data_engine.get_all_quotes()) > 0
+        funds_synced = bool(funds.get("synced_at") and float(funds.get("available_margin", 0)) >= float(cfg.min_account_balance))
+
+        checks = [
+            {
+                "key": "server_live_flag",
+                "label": "Server Live Execution Switch (ALLOW_LIVE_TRADING=true)",
+                "passed": bool(settings.ALLOW_LIVE_TRADING),
+                "detail": "Enabled on server." if settings.ALLOW_LIVE_TRADING else "Blocked by server configuration ALLOW_LIVE_TRADING=false.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "broker_auth",
+                "label": "Broker Authentication & Daily Session Active",
+                "passed": token_valid,
+                "detail": f"{b_ref.display_name} session active until {to_ist(b_ref.token_expires_at).strftime('%d %b %H:%M IST')}." if token_valid else "No active, non-expired daily broker session.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "trading_api_perm",
+                "label": "Broker Manual Trading API Permission",
+                "passed": bool(perms.get("manual_orders")),
+                "detail": "Manual order permission enabled." if perms.get("manual_orders") else "Verify broker session to enable manual order API permission.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "derivatives_perm",
+                "label": "Derivatives & Options Buying Permission",
+                "passed": bool(perms.get("derivatives") and perms.get("options_buying")),
+                "detail": "F&O / Options buying permitted." if (perms.get("derivatives") and perms.get("options_buying")) else "Derivatives/Options buying permission missing on broker profile.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "sebi_compliance",
+                "label": "SEBI Retail Algo Compliance (Static IPv4 & Algo ID)",
+                "passed": bool(b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified and b_ref.static_ip_address and b_ref.algo_id),
+                "detail": f"Static IP {b_ref.static_ip_address} | Algo ID {b_ref.algo_id}" if (b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified) else "Complete Static IPv4 whitelist and SEBI compliance verification in Broker Connections.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "market_data_fresh",
+                "label": "Market Data Feed & Instrument Master",
+                "passed": bool(fresh_ok and inst_count > 0),
+                "detail": f"{inst_count} active instruments loaded." if (fresh_ok and inst_count > 0) else "Market data interrupted or instrument master empty.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "risk_configured",
+                "label": "Live Risk Limits Explicitly Confirmed",
+                "passed": bool(cfg.is_configured_for_live),
+                "detail": f"Max daily loss ₹{float(cfg.max_daily_loss):,.0f}, max exposure ₹{float(cfg.max_capital_exposure):,.0f}." if cfg.is_configured_for_live else "Confirm 'Authorize Risk Limits for Live Trading' on Risk Management.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "funds_synced",
+                "label": "Broker Funds & Margin Synchronized",
+                "passed": funds_synced,
+                "detail": f"Available margin ₹{float(funds.get('available_margin', 0)):,.2f}" if funds_synced else f"Sync broker funds (>= min ₹{float(cfg.min_account_balance):,.0f}).",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "reconciliation_healthy",
+                "label": "Broker Order & Position Reconciliation Healthy",
+                "passed": reconcile_ok,
+                "detail": "No UNKNOWN orders or reconciliation discrepancies." if reconcile_ok else f"{unknown_orders} unresolved UNKNOWN live order(s) require reconciliation.",
+                "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
+            },
+            {
+                "key": "auto_api_perm",
+                "label": "Automated Order Execution API Permission",
+                "passed": bool(perms.get("auto_orders")),
+                "detail": "Automated algo routing enabled." if perms.get("auto_orders") else "Automated execution permission requires Static IP + SEBI Algo compliance.",
+                "required_for": ["AUTO_LIVE"],
+            },
+            {
+                "key": "strategy_simulated",
+                "label": "Strategy Enabled & Tested in Simulation / Backtest",
+                "passed": bool(bt_count > 0 and enabled_strats > 0),
+                "detail": f"{enabled_strats} enabled strategy(ies), {bt_count} backtest(s) recorded." if (bt_count > 0 and enabled_strats > 0) else "Enable a strategy and complete at least one backtest before Auto Live.",
+                "required_for": ["AUTO_LIVE"],
+            },
+        ]
+
+        eligible_manual = all(c["passed"] for c in checks if "MANUAL_LIVE" in c["required_for"])
+        eligible_auto = all(c["passed"] for c in checks)
+        return {
+            "eligible_manual_live": eligible_manual,
+            "eligible_auto_live": eligible_auto,
+            "checks": checks,
+        }
+
     def evaluate_order_risk(
         self,
         db: Session,
@@ -78,27 +223,48 @@ class RiskEngine:
         execution_mode: str,
         is_automated: bool = False,
         ignore_session_window: bool = False,
+        strategy_id: Optional[int] = None,
     ) -> RiskDecision:
         cfg = self.get_or_create_config(db, user_id)
         passed: list[str] = []
         failed: list[str] = []
+        mode_upper = (execution_mode or "PAPER").upper()
+        live = is_live_mode(mode_upper)
+        bucket = effective_execution_bucket(mode_upper)
 
-        # Exit orders must NEVER be blocked by entry restrictions (e.g. paused automation, max positions, daily loss)
         is_closing = intent in ("CLOSE_LONG", "CLOSE_SHORT")
 
-        # 1. Live Trading Safety Gate
-        if execution_mode == "LIVE":
+        # 1. Mode & Live Trading Compliance Gate
+        broker: Optional[BrokerConnection] = None
+        if mode_upper in ("OBSERVATION", "SIGNAL"):
+            failed.append(f"Order execution is disabled in {mode_upper} mode.")
+            return RiskDecision(False, failed[0], passed, failed)
+
+        if is_automated and mode_upper == "MANUAL_LIVE":
+            failed.append("Automated strategy orders are blocked in Manual Live mode.")
+            return RiskDecision(False, failed[0], passed, failed)
+
+        if live:
             if not settings.ALLOW_LIVE_TRADING:
-                failed.append("LIVE trading is disabled in system configuration (ALLOW_LIVE_TRADING=false).")
-            if not cfg.is_configured_for_live:
+                failed.append("LIVE trading is disabled in server configuration (ALLOW_LIVE_TRADING=false).")
+            if not is_closing and not cfg.is_configured_for_live:
                 failed.append("Risk limits must be explicitly confirmed before enabling live trading.")
-            broker = (
-                db.query(BrokerConnection)
-                .filter(BrokerConnection.user_id == user_id, BrokerConnection.is_enabled == True, BrokerConnection.status == "CONNECTED")
-                .first()
-            )
-            if not broker or not broker.sebi_compliance_verified:
-                failed.append("No verified, SEBI-compliant live broker connection is active.")
+            if not is_closing and not cfg.live_reconciliation_ok:
+                failed.append("New live entries blocked until UNKNOWN orders / positions are reconciled with broker.")
+            broker = self.get_active_live_broker(db, user_id)
+            if not broker:
+                failed.append("No connected, verified live broker account is active.")
+            else:
+                if not broker.sebi_compliance_verified or not broker.static_ip_verified:
+                    failed.append("SEBI compliance & Static IPv4 whitelist must be verified.")
+                if broker.token_expires_at and to_ist(broker.token_expires_at) <= now_ist():
+                    failed.append("Broker daily session token has expired. Complete official daily login.")
+                perms = broker.permissions_json or {}
+                if not is_closing:
+                    if not is_automated and not perms.get("manual_orders"):
+                        failed.append("Broker profile does not have Manual API trading permission.")
+                    if is_automated and not perms.get("auto_orders"):
+                        failed.append("Broker profile does not have Automated API trading permission.")
             if failed:
                 return RiskDecision(False, "; ".join(failed), passed, failed)
         else:
@@ -128,7 +294,22 @@ class RiskEngine:
         if cfg.new_entries_disabled:
             failed.append("New entries are disabled by emergency risk control.")
 
-        # 4. Uncovered short option protection
+        # 4. Whitelist & Derivatives / Uncovered short option protection
+        if cfg.allowed_instruments_json:
+            allowed_syms = {str(x).upper() for x in cfg.allowed_instruments_json}
+            if trading_symbol.upper() not in allowed_syms and (inst.underlying_symbol or "").upper() not in allowed_syms:
+                failed.append(f"Instrument '{trading_symbol}' is not in allowed_instruments risk list.")
+        if is_automated and cfg.allowed_strategies_json and strategy_id is not None:
+            if strategy_id not in [int(x) for x in cfg.allowed_strategies_json]:
+                failed.append(f"Strategy #{strategy_id} is not authorized in allowed_strategies risk list.")
+
+        if live and broker:
+            perms = broker.permissions_json or {}
+            if inst.instrument_type in ("CE", "PE", "FUT") and not perms.get("derivatives"):
+                failed.append("Derivatives permission missing on connected broker account.")
+            if intent == "OPEN_SHORT" and inst.instrument_type in ("CE", "PE") and not perms.get("options_selling"):
+                failed.append("Options selling permission disabled on connected broker account.")
+
         if intent == "OPEN_SHORT" and inst.instrument_type in ("CE", "PE") and not cfg.allow_uncovered_short_options:
             failed.append("Opening uncovered short option positions is disabled by default.")
 
@@ -173,7 +354,7 @@ class RiskEngine:
 
         open_positions = (
             db.query(Position)
-            .filter(Position.user_id == user_id, Position.execution_mode == execution_mode, Position.status == "OPEN")
+            .filter(Position.user_id == user_id, Position.execution_mode == bucket, Position.status == "OPEN")
             .all()
         )
         if len(open_positions) >= cfg.max_simultaneous_positions:
@@ -184,42 +365,54 @@ class RiskEngine:
         if existing_exposure + order_value > float(cfg.max_capital_exposure):
             failed.append(f"Projected exposure ₹{existing_exposure + order_value:,.2f} exceeds max ₹{float(cfg.max_capital_exposure):,.2f}.")
 
-        # Daily P&L and daily trade counts
+        # Daily P&L, daily trade counts & SEBI 10 OPS cap
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         today_orders = (
             db.query(Order)
-            .filter(Order.user_id == user_id, Order.execution_mode == execution_mode, Order.created_at >= day_start)
+            .filter(Order.user_id == user_id, Order.execution_mode == bucket, Order.created_at >= day_start)
             .all()
         )
         if len(today_orders) >= cfg.max_daily_trades:
             failed.append(f"Daily trade limit ({cfg.max_daily_trades}) reached.")
 
         one_min_ago = now - timedelta(minutes=1)
+        one_sec_ago = now - timedelta(seconds=1)
         recent_orders = [o for o in today_orders if o.created_at and to_ist(o.created_at) >= one_min_ago]
         if len(recent_orders) >= cfg.max_orders_per_minute:
             failed.append(f"Order frequency limit ({cfg.max_orders_per_minute}/min) exceeded.")
+        sec_orders = [o for o in recent_orders if o.created_at and to_ist(o.created_at) >= one_sec_ago]
+        max_ops = broker.api_rate_limit_per_sec if broker else 10
+        if len(sec_orders) >= min(max_ops, 10):
+            failed.append("SEBI/broker per-second order rate limit (10 OPS max) exceeded.")
 
-        # Paper account balance / margin & daily loss check
-        if execution_mode == "PAPER":
+        required_margin = order_value if transaction_type == "BUY" else order_value * 3.0
+        if not live:
             acct = db.query(PaperAccount).filter(PaperAccount.user_id == user_id).first()
             if acct:
                 if acct.available_balance < cfg.min_account_balance:
                     failed.append(f"Available balance ₹{float(acct.available_balance):,.2f} below min ₹{float(cfg.min_account_balance):,.2f}.")
-                required_margin = order_value if transaction_type == "BUY" else order_value * 3.0
                 if Decimal(str(required_margin)) > acct.available_balance:
                     failed.append(f"Insufficient paper margin: required ₹{required_margin:,.2f}, available ₹{float(acct.available_balance):,.2f}.")
-                daily_realized = sum(
-                    float(p.realized_pnl)
-                    for p in db.query(Position).filter(
-                        Position.user_id == user_id,
-                        Position.execution_mode == "PAPER",
-                        Position.status == "CLOSED",
-                        Position.closed_at >= day_start,
-                    ).all()
-                )
-                daily_unrealized = sum(float(p.unrealized_pnl) for p in open_positions)
-                if daily_realized + daily_unrealized <= -float(cfg.max_daily_loss):
-                    failed.append(f"Max daily loss limit ₹{float(cfg.max_daily_loss):,.2f} breached (P&L ₹{daily_realized + daily_unrealized:,.2f}).")
+        elif broker:
+            funds = broker.account_funds_json or {}
+            avail_live = float(funds.get("available_margin") or funds.get("available_balance") or 0.0)
+            if avail_live < float(cfg.min_account_balance):
+                failed.append(f"Broker available margin ₹{avail_live:,.2f} below configured minimum ₹{float(cfg.min_account_balance):,.2f}.")
+            if required_margin > avail_live:
+                failed.append(f"Insufficient broker margin: estimated ₹{required_margin:,.2f}, available ₹{avail_live:,.2f}.")
+
+        daily_realized = sum(
+            float(p.realized_pnl)
+            for p in db.query(Position).filter(
+                Position.user_id == user_id,
+                Position.execution_mode == bucket,
+                Position.status == "CLOSED",
+                Position.closed_at >= day_start,
+            ).all()
+        )
+        daily_unrealized = sum(float(p.unrealized_pnl) for p in open_positions)
+        if daily_realized + daily_unrealized <= -float(cfg.max_daily_loss):
+            failed.append(f"Max daily loss limit ₹{float(cfg.max_daily_loss):,.2f} breached (P&L ₹{daily_realized + daily_unrealized:,.2f}).")
 
         if failed:
             return RiskDecision(False, "; ".join(failed), passed, failed)

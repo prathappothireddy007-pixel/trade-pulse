@@ -52,10 +52,13 @@ def get_portfolio_summary(db: Session, user_id: int, execution_mode: str = "PAPE
         equity = avail + used + unrealized_pnl
         starting_bal = float(acct.starting_balance)
     else:
-        avail = 0.0
-        used = 0.0
-        equity = 0.0
-        starting_bal = 0.0
+        from app.engines.risk_engine import risk_engine
+        broker = risk_engine.get_active_live_broker(db, user_id)
+        funds = (broker.account_funds_json or {}) if broker else {}
+        avail = float(funds.get("available_balance", 0.0))
+        used = float(funds.get("used_margin", 0.0))
+        equity = float(funds.get("equity", avail + used)) + unrealized_pnl
+        starting_bal = float(funds.get("equity", avail + used))
 
     def _serialize_pos(p: Position) -> dict[str, Any]:
         return {
@@ -76,6 +79,7 @@ def get_portfolio_summary(db: Session, user_id: int, execution_mode: str = "PAPE
             "unrealized_pnl": round(float(p.unrealized_pnl), 2),
             "charges": round(float(p.charges), 2),
             "status": p.status,
+            "protection_mode": getattr(p, "protection_mode", "BACKEND_MONITORED"),
             "strategy_name": p.strategy_name,
             "execution_mode": p.execution_mode,
             "is_simulated": p.is_simulated,

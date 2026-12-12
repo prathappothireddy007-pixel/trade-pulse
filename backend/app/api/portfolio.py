@@ -18,6 +18,7 @@ from app.engines.portfolio_engine import (
     get_portfolio_summary,
     get_trading_analytics,
 )
+from app.engines.risk_engine import effective_execution_bucket
 from app.models.analytics import TradingJournal
 from app.models.user import User
 
@@ -27,21 +28,19 @@ router = APIRouter(prefix="/api/portfolio", tags=["Portfolio, Analytics & Journa
 @router.get("/summary")
 def portfolio_summary(mode: Optional[str] = Query(None), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     m = (mode or get_user_mode(db, current_user.id)).upper()
-    effective = "LIVE" if m == "LIVE" else "PAPER"
-    return get_portfolio_summary(db, current_user.id, effective)
+    return get_portfolio_summary(db, current_user.id, effective_execution_bucket(m))
 
 
 @router.get("/analytics")
 def trading_analytics(mode: Optional[str] = Query(None), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     m = (mode or get_user_mode(db, current_user.id)).upper()
-    effective = "LIVE" if m == "LIVE" else "PAPER"
-    return get_trading_analytics(db, current_user.id, effective)
+    return get_trading_analytics(db, current_user.id, effective_execution_bucket(m))
 
 
 @router.get("/reports/export/csv")
 def export_report_csv(mode: Optional[str] = Query(None), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     m = (mode or get_user_mode(db, current_user.id)).upper()
-    effective = "LIVE" if m == "LIVE" else "PAPER"
+    effective = effective_execution_bucket(m)
     analytics = get_trading_analytics(db, current_user.id, effective)
     portfolio = get_portfolio_summary(db, current_user.id, effective)
     return Response(
@@ -54,7 +53,7 @@ def export_report_csv(mode: Optional[str] = Query(None), current_user: User = De
 @router.get("/reports/export/pdf")
 def export_report_pdf(mode: Optional[str] = Query(None), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     m = (mode or get_user_mode(db, current_user.id)).upper()
-    effective = "LIVE" if m == "LIVE" else "PAPER"
+    effective = effective_execution_bucket(m)
     analytics = get_trading_analytics(db, current_user.id, effective)
     return Response(
         content=analytics_to_pdf_bytes(analytics),

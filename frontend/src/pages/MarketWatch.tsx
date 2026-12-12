@@ -4,7 +4,7 @@ import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 
 export const MarketWatch: React.FC = () => {
-  const { quotes, setSelectedSymbol, setActivePage } = useAppStore();
+  const { quotes, setSelectedSymbol, setActivePage, openOrderTicket } = useAppStore();
   const [watchlists, setWatchlists] = useState<any[]>([]);
   const [instruments, setInstruments] = useState<any[]>([]);
   const [addSymbol, setAddSymbol] = useState('RELIANCE');
@@ -193,6 +193,13 @@ export const MarketWatch: React.FC = () => {
                           </button>
                         </>
                       )}
+                      <button
+                        onClick={() => openOrderTicket({ symbol: it.trading_symbol, side: 'BUY', intent: 'OPEN_LONG', price: q.ltp })}
+                        className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                        title="Open Order Ticket"
+                      >
+                        Trade
+                      </button>
                       <button
                         onClick={() => createQuickAlert(it.trading_symbol, q.ltp || 100)}
                         className="p-1 hover:bg-terminal-card rounded text-amber-500"

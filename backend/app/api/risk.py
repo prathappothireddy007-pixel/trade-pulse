@@ -45,6 +45,10 @@ def get_risk_config(current_user: User = Depends(get_current_user), db: Session 
         "block_expiry_day_new_entries": c.block_expiry_day_new_entries,
         "allowed_start_time": c.allowed_start_time,
         "allowed_end_time": c.allowed_end_time,
+        "allowed_instruments": c.allowed_instruments_json or [],
+        "allowed_strategies": c.allowed_strategies_json or [],
+        "prefer_broker_hosted_sl": c.prefer_broker_hosted_sl,
+        "live_reconciliation_ok": c.live_reconciliation_ok,
         "cooldown_until": c.cooldown_until.isoformat() if c.cooldown_until else None,
         "stop_loss_disclaimer": "Stop-loss orders may not execute at the exact trigger price due to market gaps, low liquidity, or exchange halts.",
     }
@@ -76,12 +80,18 @@ class RiskUpdateReq(BaseModel):
     block_expiry_day_new_entries: bool = False
     allowed_start_time: str = "09:20"
     allowed_end_time: str = "15:15"
+    allowed_instruments: list[str] = []
+    allowed_strategies: list[int] = []
+    prefer_broker_hosted_sl: bool = True
 
 
 @router.put("/config")
 def update_risk_config(req: RiskUpdateReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     c = risk_engine.get_or_create_config(db, current_user.id)
-    for field, val in req.model_dump().items():
+    data = req.model_dump()
+    c.allowed_instruments_json = [s.strip().upper() for s in data.pop("allowed_instruments", []) if s.strip()]
+    c.allowed_strategies_json = [int(x) for x in data.pop("allowed_strategies", [])]
+    for field, val in data.items():
         current_attr = getattr(c, field)
         if isinstance(current_attr, Decimal):
             setattr(c, field, Decimal(str(val)))
@@ -102,17 +112,5 @@ def reset_cooldown(current_user: User = Depends(get_current_user), db: Session =
 
 @router.get("/live-readiness")
 def live_readiness(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    c = risk_engine.get_or_create_config(db, current_user.id)
-    live_broker = db.query(BrokerConnection).filter(
-        BrokerConnection.user_id == current_user.id,
-        BrokerConnection.broker_name != "SIMULATED",
-        BrokerConnection.is_enabled == True,
-        BrokerConnection.status == "CONNECTED",
-    ).first()
-    checks = [
-        {"label": "Server ALLOW_LIVE_TRADING enabled", "passed": settings.ALLOW_LIVE_TRADING},
-        {"label": "Risk limits explicitly confirmed", "passed": c.is_configured_for_live},
-        {"label": "Authorized live broker connected", "passed": live_broker is not None},
-        {"label": "SEBI retail algo compliance verified", "passed": bool(live_broker and live_broker.sebi_compliance_verified)},
-    ]
-    return {"ready_for_live": all(ch["passed"] for ch in checks), "checks": checks}
+    res = risk_engine.get_prelive_checklist(db, current_user.id)
+    return {"ready_for_live": res["eligible_manual_live"], "eligible_auto_live": res["eligible_auto_live"], "checks": res["checks"]}

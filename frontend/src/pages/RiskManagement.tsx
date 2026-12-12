@@ -120,9 +120,30 @@ export const RiskManagement: React.FC = () => {
           <label className="text-terminal-muted block mb-1">Session End (IST)</label>
           <input value={cfg.allowed_end_time} onChange={(e) => setCfg({ ...cfg, allowed_end_time: e.target.value })} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
         </div>
+        <div className="sm:col-span-2">
+          <label className="text-terminal-muted block mb-1">Allowed Instruments Whitelist (comma-separated, blank = all)</label>
+          <input
+            value={(cfg.allowed_instruments || []).join(', ')}
+            onChange={(e) =>
+              setCfg({
+                ...cfg,
+                allowed_instruments: e.target.value
+                  .split(',')
+                  .map((s) => s.trim().toUpperCase())
+                  .filter(Boolean),
+              })
+            }
+            placeholder="e.g. NIFTY 50, BANKNIFTY, RELIANCE"
+            className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+          />
+        </div>
       </div>
 
       <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border flex flex-wrap gap-5 text-xs">
+        <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
+          <input type="checkbox" checked={cfg.prefer_broker_hosted_sl ?? true} onChange={(e) => setCfg({ ...cfg, prefer_broker_hosted_sl: e.target.checked })} />
+          Prefer Broker-Hosted Protective Stop-Loss When Supported
+        </label>
         <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
           <input type="checkbox" checked={cfg.trailing_sl_enabled} onChange={(e) => setCfg({ ...cfg, trailing_sl_enabled: e.target.checked })} />
           Enable Trailing Stop-Loss

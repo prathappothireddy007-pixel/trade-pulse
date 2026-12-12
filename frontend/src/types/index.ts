@@ -18,7 +18,7 @@ export type NavPageId =
   | 'brokers'
   | 'settings';
 
-export type TradingMode = 'OBSERVATION' | 'SIGNAL' | 'PAPER' | 'LIVE';
+export type TradingMode = 'OBSERVATION' | 'SIGNAL' | 'PAPER' | 'MANUAL_LIVE' | 'AUTO_LIVE' | 'LIVE';
 
 export interface UserInfo {
   id: number;
@@ -136,6 +136,7 @@ export interface PositionItem {
   unrealized_pnl: number;
   charges: number;
   status: string;
+  protection_mode?: string;
   strategy_name: string;
   execution_mode: string;
   is_simulated: boolean;
@@ -149,14 +150,18 @@ export interface OrderItem {
   id: number;
   client_order_id: string;
   broker_order_id?: string | null;
+  exchange_order_id?: string | null;
+  algo_id?: string | null;
   trading_symbol: string;
   exchange: string;
   transaction_type: 'BUY' | 'SELL';
   intent: string;
   order_type: string;
+  product?: string;
   quantity: number;
   filled_quantity: number;
   price: number;
+  trigger_price?: number | null;
   average_fill_price?: number | null;
   status: string;
   rejection_reason?: string | null;
@@ -164,6 +169,41 @@ export interface OrderItem {
   execution_mode: string;
   is_simulated: boolean;
   created_at?: string;
+}
+
+export interface BrokerConnectionItem {
+  id: number;
+  broker_name: string;
+  display_name: string;
+  client_id_masked: string;
+  status: string;
+  is_enabled: boolean;
+  sebi_compliance_verified: boolean;
+  static_ip_verified: boolean;
+  static_ip_address: string;
+  algo_id: string;
+  sandbox_mode: boolean;
+  token_expires_at?: string | null;
+  permissions: Record<string, boolean>;
+  account_funds: Record<string, any>;
+  last_reconciled_at?: string | null;
+  api_rate_limit_per_sec: number;
+  notes: string;
+  last_verified_at?: string | null;
+}
+
+export interface TradingFundsInfo {
+  execution_mode: string;
+  is_simulated: boolean;
+  connected: boolean;
+  broker_name?: string;
+  available_balance: number;
+  used_margin: number;
+  available_margin: number;
+  collateral: number;
+  equity: number;
+  synced_at?: string | null;
+  message?: string;
 }
 
 export interface AlertItem {

@@ -3,9 +3,12 @@ import { apiRequest, getAuthToken, setAuthToken } from '../services/api';
 import { ConnectionMode } from '../services/ws';
 import {
   AlertItem,
+  BrokerConnectionItem,
   MarketStatus,
   NavPageId,
+  OrderItem,
   QuoteItem,
+  TradingFundsInfo,
   TradingMode,
   UserInfo,
 } from '../types';
@@ -44,6 +47,18 @@ interface AppState {
   portfolioSummary: any | null;
   riskConfig: any | null;
   systemHealth: any | null;
+  brokerConnections: BrokerConnectionItem[];
+  tradingFunds: TradingFundsInfo | null;
+  recentOrders: OrderItem[];
+  orderTicket: {
+    open: boolean;
+    symbol?: string;
+    side?: 'BUY' | 'SELL';
+    intent?: string;
+    price?: number;
+    optionMeta?: Record<string, any> | null;
+  };
+  preliveModalTarget: TradingMode | null;
 
   setActivePage: (page: NavPageId) => void;
   setSelectedSymbol: (symbol: string) => void;
@@ -56,6 +71,10 @@ interface AppState {
   setConnectionMode: (mode: ConnectionMode) => void;
   setAssistantOpen: (open: boolean) => void;
   setNotificationsOpen: (open: boolean) => void;
+  openOrderTicket: (opts?: { symbol?: string; side?: 'BUY' | 'SELL'; intent?: string; price?: number; optionMeta?: Record<string, any> | null }) => void;
+  closeOrderTicket: () => void;
+  openPreliveModal: (mode: TradingMode) => void;
+  closePreliveModal: () => void;
 
   bootstrapSession: () => Promise<void>;
   demoLogin: () => Promise<void>;
@@ -89,10 +108,29 @@ export const useAppStore = create<AppState>((set, get) => ({
   portfolioSummary: null,
   riskConfig: null,
   systemHealth: null,
+  brokerConnections: [],
+  tradingFunds: null,
+  recentOrders: [],
+  orderTicket: { open: false },
+  preliveModalTarget: null,
 
   setActivePage: (page) => set({ activePage: page, mobileMenuOpen: false }),
   setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
   setSelectedTimeframe: (tf) => set({ selectedTimeframe: tf }),
+  openOrderTicket: (opts = {}) =>
+    set({
+      orderTicket: {
+        open: true,
+        symbol: opts.symbol || get().selectedSymbol,
+        side: opts.side || 'BUY',
+        intent: opts.intent,
+        price: opts.price,
+        optionMeta: opts.optionMeta || null,
+      },
+    }),
+  closeOrderTicket: () => set({ orderTicket: { open: false } }),
+  openPreliveModal: (mode) => set({ preliveModalTarget: mode }),
+  closePreliveModal: () => set({ preliveModalTarget: null }),
   setTheme: (theme) => {
     localStorage.setItem('tp_theme', theme);
     applyThemeToDocument(theme);
@@ -192,13 +230,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshCoreData: async () => {
     try {
-      const [statusRes, quotesRes, portRes, riskRes, alertsRes, healthRes] = await Promise.all([
+      const [statusRes, quotesRes, portRes, riskRes, alertsRes, healthRes, brokersRes, fundsRes, ordersRes] = await Promise.all([
         apiRequest<MarketStatus>('/api/market/status'),
         apiRequest<{ quotes: QuoteItem[] }>('/api/market/quotes'),
         apiRequest('/api/portfolio/summary'),
         apiRequest('/api/risk/config'),
         apiRequest<AlertItem[]>('/api/alerts?limit=40'),
         apiRequest('/api/settings/health'),
+        apiRequest<BrokerConnectionItem[]>('/api/brokers/connections').catch(() => []),
+        apiRequest<TradingFundsInfo>('/api/trading/funds').catch(() => null),
+        apiRequest<OrderItem[]>('/api/trading/orders?limit=25').catch(() => []),
       ]);
       const qMap: Record<string, QuoteItem> = {};
       for (const q of quotesRes.quotes) {
@@ -211,6 +252,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         riskConfig: riskRes,
         alerts: alertsRes,
         systemHealth: healthRes,
+        brokerConnections: brokersRes,
+        tradingFunds: fundsRes,
+        recentOrders: ordersRes,
       });
     } catch {
       // handled per request

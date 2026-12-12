@@ -8,6 +8,8 @@ import { LeftSidebar } from './components/layout/LeftSidebar';
 import { EmergencyBar } from './components/layout/EmergencyBar';
 import { OnboardingModal } from './components/common/OnboardingModal';
 import { AssistantDrawer } from './components/common/AssistantDrawer';
+import { OrderTicketModal } from './components/trading/OrderTicketModal';
+import { PreLiveModal } from './components/trading/PreLiveModal';
 
 import { OverviewDashboard } from './pages/OverviewDashboard';
 import { LiveCharts } from './pages/LiveCharts';
@@ -361,6 +363,8 @@ export const App: React.FC = () => {
         <main className="flex-1 min-w-0 p-3 lg:p-5 overflow-y-auto">{renderPage()}</main>
       </div>
       <AssistantDrawer />
+      <OrderTicketModal />
+      <PreLiveModal />
       <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
     </div>
   );

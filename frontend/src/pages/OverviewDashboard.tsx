@@ -19,6 +19,10 @@ export const OverviewDashboard: React.FC = () => {
     setActivePage,
     language,
     user,
+    tradingFunds,
+    recentOrders,
+    openOrderTicket,
+    brokerConnections,
   } = useAppStore();
 
   const [chartType, setChartType] = useState('candlestick');
@@ -74,6 +78,11 @@ export const OverviewDashboard: React.FC = () => {
 
   const placeQuickPaperOrder = async () => {
     setOrderFeedback(null);
+    const mode = user?.trading_mode || 'PAPER';
+    const isLive = mode === 'MANUAL_LIVE' || mode === 'AUTO_LIVE' || mode === 'LIVE';
+    if (isLive && !window.confirm(`Confirm REAL-MONEY LIVE ${orderSide} order: ${orderQty} qty of ${orderSymbol}?`)) {
+      return;
+    }
     try {
       const res = await apiRequest('/api/trading/orders', {
         method: 'POST',
@@ -82,6 +91,7 @@ export const OverviewDashboard: React.FC = () => {
           transaction_type: orderSide,
           quantity: orderQty,
           order_type: 'MARKET',
+          confirm_live: isLive,
           reason: 'Quick Dashboard Order',
         }),
       });
@@ -94,6 +104,8 @@ export const OverviewDashboard: React.FC = () => {
 
   const openPositions = portfolioSummary?.open_positions || [];
   const maxAllowed = preview?.max_qty ?? 0;
+  const selQuote = quotes[selectedSymbol];
+  const activeLiveBroker = brokerConnections.find((b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED');
 
   return (
     <div className="space-y-4">
@@ -140,7 +152,10 @@ export const OverviewDashboard: React.FC = () => {
             <InfoTooltip text="Virtual cash balance available for opening new paper positions." />
           </div>
           <div className="mt-1 text-lg font-bold font-mono text-terminal-fg">
-            ₹{(portfolioSummary?.available_funds ?? 1000000).toLocaleString('en-IN')}
+            ₹{(tradingFunds?.available_margin ?? portfolioSummary?.available_funds ?? 1000000).toLocaleString('en-IN')}
+          </div>
+          <div className="text-[10px] text-terminal-muted">
+            {activeLiveBroker ? activeLiveBroker.display_name : 'Paper Sim'}
           </div>
         </div>
         <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
@@ -196,9 +211,17 @@ export const OverviewDashboard: React.FC = () => {
               <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-1.5">
                 <Zap className="w-4 h-4 text-amber-500" /> Quick Order Ticket
               </h3>
-              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-semibold">
-                {user?.trading_mode || 'PAPER'}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => openOrderTicket({ symbol: orderSymbol, side: orderSide })}
+                  className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold"
+                >
+                  Advanced Ticket
+                </button>
+                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-semibold">
+                  {user?.trading_mode || 'PAPER'}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -320,6 +343,39 @@ export const OverviewDashboard: React.FC = () => {
                   <p className="mt-0.5 text-terminal-muted line-clamp-2">{a.message}</p>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Live Market Depth & Recent Orders Strip */}
+          <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-terminal-fg">Market Depth & Recent Orders ({selectedSymbol})</h3>
+              <button onClick={() => setActivePage('orders')} className="text-blue-500 hover:underline">
+                Order Book →
+              </button>
+            </div>
+            {selQuote && (
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-terminal-bg border border-terminal-border font-mono text-[11px]">
+                <div>
+                  <div className="text-[10px] text-emerald-500">Top Bid</div>
+                  <div className="text-terminal-fg font-bold">₹{selQuote.bid_price?.toLocaleString('en-IN') ?? '-'}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] text-red-500">Top Ask</div>
+                  <div className="text-terminal-fg font-bold">₹{selQuote.ask_price?.toLocaleString('en-IN') ?? '-'}</div>
+                </div>
+              </div>
+            )}
+            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+              {recentOrders.slice(0, 4).map((o) => (
+                <div key={o.id} className="flex items-center justify-between p-2 rounded bg-terminal-bg border border-terminal-border font-mono text-[11px]">
+                  <span className="truncate text-terminal-fg">
+                    <strong className={o.transaction_type === 'BUY' ? 'text-emerald-500' : 'text-red-500'}>{o.transaction_type}</strong> {o.trading_symbol} ({o.filled_quantity}/{o.quantity})
+                  </span>
+                  <span className="text-[10px] text-amber-500 shrink-0 ml-2">{o.status}</span>
+                </div>
+              ))}
+              {recentOrders.length === 0 && <div className="text-terminal-muted">No orders placed yet in current mode.</div>}
             </div>
           </div>
         </div>

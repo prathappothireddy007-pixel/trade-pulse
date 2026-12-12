@@ -231,8 +231,8 @@ class BackgroundTradingWorker:
                 dedup_key=f"sig-{strat.id}-{closed_bar['start_time']}",
             )
 
-            # In OBSERVATION or SIGNAL mode, do not auto-execute
-            if mode in ("OBSERVATION", "SIGNAL"):
+            # In OBSERVATION, SIGNAL, or MANUAL_LIVE mode, do not auto-execute orders
+            if mode in ("OBSERVATION", "SIGNAL", "MANUAL_LIVE"):
                 db.commit()
                 continue
 
@@ -253,7 +253,7 @@ class BackgroundTradingWorker:
                     reason=signal_row.reason,
                     is_automated=True,
                 )
-                signal_row.status = "EXECUTED" if order.status == "FULLY_FILLED" else "BLOCKED"
+                signal_row.status = "EXECUTED" if order.status in ("FULLY_FILLED", "SUBMITTED", "ACKNOWLEDGED") else ("UNKNOWN" if order.status == "UNKNOWN" else "BLOCKED")
                 signal_row.block_reason = order.rejection_reason
                 db.commit()
 

@@ -8,6 +8,7 @@ import { PositionItem } from '../types';
 export const OpenPositions: React.FC = () => {
   const { portfolioSummary, refreshCoreData } = useAppStore();
   const [closingTarget, setClosingTarget] = useState<PositionItem | null>(null);
+  const [partialQty, setPartialQty] = useState<string>('');
   const [editingPos, setEditingPos] = useState<PositionItem | null>(null);
   const [slInput, setSlInput] = useState('');
   const [tgtInput, setTgtInput] = useState('');
@@ -17,9 +18,19 @@ export const OpenPositions: React.FC = () => {
   const closedPositions: PositionItem[] = portfolioSummary?.closed_positions || [];
 
   const handleClose = async (pos: PositionItem) => {
-    await apiRequest(`/api/trading/positions/${pos.id}/close?confirm=true`, { method: 'POST' });
+    const q = partialQty ? Number(partialQty) : pos.quantity;
+    const qp = q > 0 && q < pos.quantity ? `&quantity=${q}` : '';
+    await apiRequest(`/api/trading/positions/${pos.id}/close?confirm=true${qp}`, { method: 'POST' });
     setClosingTarget(null);
+    setPartialQty('');
     await refreshCoreData();
+  };
+
+  const formatDuration = (openedAt?: string) => {
+    if (!openedAt) return '-';
+    const mins = Math.max(0, Math.floor((Date.now() - new Date(openedAt).getTime()) / 60000));
+    if (mins < 60) return `${mins}m`;
+    return `${Math.floor(mins / 60)}h ${mins % 60}m`;
   };
 
   const saveSlTarget = async () => {
@@ -63,6 +74,7 @@ export const OpenPositions: React.FC = () => {
               <th className="px-3 py-2 text-right">Entry</th>
               <th className="px-3 py-2 text-right">LTP</th>
               <th className="px-3 py-2 text-right">Stop-Loss / Target</th>
+              <th className="px-3 py-2 text-right">Margin / Dur</th>
               <th className="px-3 py-2 text-right">Unrealized P&L</th>
               <th className="px-3 py-2">Strategy / Mode</th>
               <th className="px-3 py-2 text-right">Actions</th>
@@ -71,7 +83,7 @@ export const OpenPositions: React.FC = () => {
           <tbody className="divide-y divide-terminal-border/60">
             {openPositions.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-terminal-muted">
+                <td colSpan={9} className="px-4 py-6 text-center text-terminal-muted">
                   No open positions right now.
                 </td>
               </tr>
@@ -90,6 +102,11 @@ export const OpenPositions: React.FC = () => {
                   <td className="px-3 py-2.5 text-right font-mono">
                     <span className="text-red-500">₹{p.stop_loss ?? '-'}</span> /{' '}
                     <span className="text-emerald-500">₹{p.target_price ?? '-'}</span>
+                    <div className="text-[9px] text-terminal-muted">{p.protection_mode || 'BACKEND_MONITORED'}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
+                    <div>₹{(p.entry_price * p.quantity).toLocaleString('en-IN')}</div>
+                    <div className="text-[10px]">{formatDuration(p.opened_at)}</div>
                   </td>
                   <td className={`px-3 py-2.5 text-right font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
                     ₹{p.unrealized_pnl.toLocaleString('en-IN')}
@@ -111,7 +128,10 @@ export const OpenPositions: React.FC = () => {
                       Edit SL/Tgt
                     </button>
                     <button
-                      onClick={() => setClosingTarget(p)}
+                      onClick={() => {
+                        setPartialQty(String(p.quantity));
+                        setClosingTarget(p);
+                      }}
                       className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-semibold"
                     >
                       Exit
@@ -179,15 +199,35 @@ export const OpenPositions: React.FC = () => {
         </table>
       </div>
 
-      <ConfirmModal
-        open={Boolean(closingTarget)}
-        danger
-        title={`Confirm Exit: ${closingTarget?.trading_symbol}`}
-        description={`Submit a market exit order for ${closingTarget?.quantity} qty? Position stays open until exit execution is confirmed.`}
-        confirmLabel="Confirm Exit"
-        onCancel={() => setClosingTarget(null)}
-        onConfirm={() => closingTarget && handleClose(closingTarget)}
-      />
+      {closingTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm rounded-xl bg-terminal-surface border border-red-500/50 p-4 space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-red-400">Confirm Exit: {closingTarget.trading_symbol}</h3>
+            <p className="text-terminal-muted">
+              Open quantity: <strong>{closingTarget.quantity}</strong> ({closingTarget.execution_mode}). Position remains open until execution is confirmed.
+            </p>
+            <div>
+              <label className="text-terminal-muted block mb-1">Exit Quantity (Full or Partial Exit)</label>
+              <input
+                type="number"
+                min={1}
+                max={closingTarget.quantity}
+                value={partialQty}
+                onChange={(e) => setPartialQty(e.target.value)}
+                className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border font-mono text-terminal-fg"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setClosingTarget(null)} className="px-3 py-1.5 rounded bg-terminal-card border border-terminal-border text-terminal-fg">
+                Cancel
+              </button>
+              <button onClick={() => handleClose(closingTarget)} className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-bold">
+                Confirm Exit ({partialQty || closingTarget.quantity} qty)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

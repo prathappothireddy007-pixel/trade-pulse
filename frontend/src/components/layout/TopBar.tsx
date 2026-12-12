@@ -35,6 +35,8 @@ export const TopBar: React.FC = () => {
     setMobileMenuOpen,
     setAssistantOpen,
     changeTradingMode,
+    openPreliveModal,
+    brokerConnections,
     logout,
   } = useAppStore();
 
@@ -64,6 +66,8 @@ export const TopBar: React.FC = () => {
 
   const t = TRANSLATIONS[language];
   const mode = user?.trading_mode || 'PAPER';
+  const isLiveMode = mode === 'MANUAL_LIVE' || mode === 'AUTO_LIVE' || mode === 'LIVE';
+  const activeLiveBroker = brokerConnections.find((b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED');
   const unreadAlerts = alerts.filter((a) => !a.is_read).length;
 
   const filteredQuotes = Object.values(quotes)
@@ -75,6 +79,10 @@ export const TopBar: React.FC = () => {
     .slice(0, 8);
 
   const handleModeSelect = async (newMode: TradingMode) => {
+    if (newMode === 'MANUAL_LIVE' || newMode === 'AUTO_LIVE' || newMode === 'LIVE') {
+      openPreliveModal(newMode);
+      return;
+    }
     try {
       await changeTradingMode(newMode, false);
     } catch (err: any) {
@@ -157,7 +165,7 @@ export const TopBar: React.FC = () => {
       {/* Mode Safety Strip */}
       <div
         className={`px-3 py-1 text-[11px] font-medium flex items-center justify-between gap-2 ${
-          mode === 'LIVE'
+          isLiveMode
             ? 'bg-red-950/90 text-red-200 border-b border-red-800/60'
             : mode === 'PAPER'
             ? 'bg-amber-500/15 text-amber-400 border-b border-amber-500/30'
@@ -167,7 +175,11 @@ export const TopBar: React.FC = () => {
         <span className="truncate">
           {mode === 'PAPER'
             ? t.paperModeBanner
-            : mode === 'LIVE'
+            : mode === 'MANUAL_LIVE'
+            ? 'MANUAL LIVE TRADING — Real brokerage execution active for manual orders only. Automated entries disabled.'
+            : mode === 'AUTO_LIVE'
+            ? 'AUTOMATED LIVE TRADING — Real brokerage orders active for verified enabled strategies.'
+            : isLiveMode
             ? t.liveModeBanner
             : mode === 'SIGNAL'
             ? t.signalBanner
@@ -254,8 +266,10 @@ export const TopBar: React.FC = () => {
             onClick={() => setActivePage('brokers')}
             className="hidden xl:flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded-lg bg-terminal-bg border border-terminal-border hover:border-blue-500 text-xs text-terminal-fg"
           >
-            <Shield className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="whitespace-nowrap">Broker: Sim Paper</span>
+            <Shield className={`w-3.5 h-3.5 ${activeLiveBroker ? 'text-emerald-400' : 'text-amber-400'}`} />
+            <span className="whitespace-nowrap">
+              {activeLiveBroker ? `Broker: ${activeLiveBroker.display_name}` : 'Broker: Sim Paper'}
+            </span>
           </button>
 
           {/* Trading Mode Selector */}
@@ -263,7 +277,7 @@ export const TopBar: React.FC = () => {
             value={mode}
             onChange={(e) => handleModeSelect(e.target.value as TradingMode)}
             className={`shrink-0 px-2 py-1 rounded-lg text-xs font-semibold border focus:outline-none ${
-              mode === 'LIVE'
+              isLiveMode
                 ? 'bg-red-500/15 border-red-500 text-red-400'
                 : mode === 'PAPER'
                 ? 'bg-amber-500/15 border-amber-500/60 text-amber-400'
@@ -272,9 +286,9 @@ export const TopBar: React.FC = () => {
             aria-label="Trading Mode"
           >
             <option value="OBSERVATION" className="bg-terminal-surface text-terminal-fg">Observation</option>
-            <option value="SIGNAL" className="bg-terminal-surface text-terminal-fg">Signal</option>
-            <option value="PAPER" className="bg-terminal-surface text-terminal-fg">Paper</option>
-            <option value="LIVE" className="bg-terminal-surface text-terminal-fg">Live</option>
+            <option value="PAPER" className="bg-terminal-surface text-terminal-fg">Paper Trading</option>
+            <option value="MANUAL_LIVE" className="bg-terminal-surface text-terminal-fg">Manual Live</option>
+            <option value="AUTO_LIVE" className="bg-terminal-surface text-terminal-fg">Auto Live</option>
           </select>
 
           <button

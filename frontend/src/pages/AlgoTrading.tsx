@@ -13,7 +13,7 @@ function formatRelativeAge(iso?: string | null): string | null {
 }
 
 export const AlgoTrading: React.FC = () => {
-  const { user, refreshCoreData } = useAppStore();
+  const { user, refreshCoreData, portfolioSummary, recentOrders, riskConfig, openPreliveModal, systemHealth } = useAppStore();
   const [strategies, setStrategies] = useState<StrategyItem[]>([]);
   const [signals, setSignals] = useState<any[]>([]);
   const [worker, setWorker] = useState<any>(null);
@@ -76,13 +76,31 @@ export const AlgoTrading: React.FC = () => {
               : 'No background worker or cron scheduler is currently active. Strategies only evaluate on manual Test Bar or when a scheduled cron tick runs.'}
           </p>
         </div>
-        <button onClick={() => load()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-xs text-terminal-fg">
-          <RefreshCw className="w-3.5 h-3.5" /> Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => openPreliveModal('AUTO_LIVE')}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+          >
+            Activate Auto Live
+          </button>
+          <button
+            onClick={async () => {
+              await apiRequest(`/api/trading/emergency/pause?paused=${!riskConfig?.automation_paused}`, { method: 'POST' });
+              await load();
+              await refreshCoreData();
+            }}
+            className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-400 text-xs font-semibold"
+          >
+            {riskConfig?.automation_paused ? 'Resume Automation' : 'Pause New Entries'}
+          </button>
+          <button onClick={() => load()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-xs text-terminal-fg">
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
-      {/* Honest Worker / Cron Status Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+      {/* Automated Control Center Telemetry Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
         <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
           <div className="text-terminal-muted">Automation Engine</div>
           <div
@@ -106,13 +124,27 @@ export const AlgoTrading: React.FC = () => {
           <div className="mt-1 font-bold text-amber-500">{user?.trading_mode || 'PAPER'}</div>
         </div>
         <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-terminal-muted">Processed Cycles</div>
-          <div className="mt-1 font-mono font-bold text-terminal-fg">{worker?.cycle_count ?? 0}</div>
+          <div className="text-terminal-muted">Last Market Tick</div>
+          <div className="mt-1 font-mono text-terminal-fg truncate">
+            {worker?.last_tick_ist ? new Date(worker.last_tick_ist).toLocaleTimeString('en-IN') : '-'}
+          </div>
         </div>
         <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-terminal-muted">Enabled Strategies</div>
+          <div className="text-terminal-muted">Orders / Open Pos</div>
+          <div className="mt-1 font-mono font-bold text-terminal-fg">
+            {recentOrders.length} orders · {portfolioSummary?.open_positions?.length ?? 0} pos
+          </div>
+        </div>
+        <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+          <div className="text-terminal-muted">Current Risk Exposure</div>
+          <div className="mt-1 font-mono font-bold text-amber-500">
+            ₹{(portfolioSummary?.capital_exposure ?? 0).toLocaleString('en-IN')}
+          </div>
+        </div>
+        <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border">
+          <div className="text-terminal-muted">Enabled / Backend</div>
           <div className="mt-1 font-mono font-bold text-blue-500">
-            {strategies.filter((s) => s.is_enabled).length} / {strategies.length}
+            {strategies.filter((s) => s.is_enabled).length}/{strategies.length} · {systemHealth?.database === 'HEALTHY' ? 'DB OK' : 'CHECK'}
           </div>
         </div>
       </div>

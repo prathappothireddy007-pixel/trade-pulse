@@ -42,7 +42,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
   openPositions = [],
   height = 460,
 }) => {
-  const { theme, marketStatus } = useAppStore();
+  const { theme, marketStatus, openOrderTicket, recentOrders, refreshCoreData } = useAppStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
 
@@ -58,6 +58,8 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
   const [crosshairInfo, setCrosshairInfo] = useState<CandleItem | null>(null);
   const [patterns, setPatterns] = useState<any[]>([]);
   const [rsiLatest, setRsiLatest] = useState<number | null>(null);
+  const [chartEditPos, setChartEditPos] = useState<{ pos: PositionItem; sl: string; tgt: string } | null>(null);
+  const [chartTradeMsg, setChartTradeMsg] = useState<string | null>(null);
 
   const replayActive = marketStatus?.replay_active ?? false;
 
@@ -196,10 +198,22 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       .filter((p) => p.underlying_symbol === symbol || p.trading_symbol === symbol)
       .forEach((p) => {
         if (p.trading_symbol === symbol) {
-          series.createPriceLine({ price: p.entry_price, color: '#3B82F6', lineWidth: 1, lineStyle: LineStyle.Solid, title: 'Entry' });
+          series.createPriceLine({ price: p.entry_price, color: '#3B82F6', lineWidth: 1, lineStyle: LineStyle.Solid, title: `Entry ${p.side}` });
           if (p.stop_loss) series.createPriceLine({ price: p.stop_loss, color: '#EF4444', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'SL' });
           if (p.target_price) series.createPriceLine({ price: p.target_price, color: '#10B981', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'Target' });
         }
+      });
+
+    recentOrders
+      .filter((o) => o.trading_symbol === symbol && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED'].includes(o.status) && o.price > 0)
+      .forEach((o) => {
+        series.createPriceLine({
+          price: o.price,
+          color: '#F59E0B',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          title: `${o.transaction_type} ${o.order_type}`,
+        });
       });
 
     const loadOverlays = async () => {
@@ -338,6 +352,18 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
         <div className="flex items-center gap-1.5">
           <button
+            onClick={() => openOrderTicket({ symbol, side: 'BUY', intent: 'OPEN_LONG', price: crosshairInfo?.close })}
+            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
+          >
+            Buy
+          </button>
+          <button
+            onClick={() => openOrderTicket({ symbol, side: 'SELL', intent: 'CLOSE_LONG', price: crosshairInfo?.close })}
+            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold"
+          >
+            Sell
+          </button>
+          <button
             onClick={() => setShowPatterns((v) => !v)}
             className={`px-2 py-1 rounded text-[11px] border ${
               showPatterns ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'border-terminal-border text-terminal-muted'
@@ -462,6 +488,115 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
               ? 'Completed Candle'
               : 'Forming Candle (Live)'}
           </span>
+        </div>
+      )}
+
+      {/* Interactive Chart Positions & Pending Orders Strip */}
+      {(openPositions.some((p) => p.trading_symbol === symbol || p.underlying_symbol === symbol) ||
+        recentOrders.some((o) => o.trading_symbol === symbol && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED'].includes(o.status))) && (
+        <div className="px-3 py-1.5 bg-terminal-card border-b border-terminal-border flex flex-wrap items-center gap-2 text-[11px]">
+          {openPositions
+            .filter((p) => p.trading_symbol === symbol || p.underlying_symbol === symbol)
+            .map((p) => (
+              <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1 rounded bg-terminal-bg border border-terminal-border">
+                <span className="font-semibold text-terminal-fg">
+                  {p.trading_symbol} ({p.side} {p.quantity})
+                </span>
+                <span className="font-mono text-terminal-muted">Entry ₹{p.entry_price}</span>
+                <span className={`font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
+                  ₹{p.unrealized_pnl.toFixed(2)}
+                </span>
+                <button
+                  onClick={() => setChartEditPos({ pos: p, sl: String(p.stop_loss || ''), tgt: String(p.target_price || '') })}
+                  className="px-1.5 py-0.5 rounded bg-terminal-surface border border-terminal-border text-blue-400"
+                >
+                  Modify SL/Tgt
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!window.confirm(`Confirm exit of ${p.trading_symbol} (${p.quantity} qty)?`)) return;
+                    await apiRequest(`/api/trading/positions/${p.id}/close?confirm=true`, { method: 'POST' });
+                    setChartTradeMsg(`Exit submitted for ${p.trading_symbol}.`);
+                    await refreshCoreData();
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-red-600 text-white font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            ))}
+          {recentOrders
+            .filter((o) => o.trading_symbol === symbol && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED'].includes(o.status))
+            .map((o) => (
+              <div key={o.id} className="flex items-center gap-2 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/40">
+                <span className="font-mono text-amber-400">
+                  {o.transaction_type} {o.quantity} @ ₹{o.price || 'MKT'} ({o.status})
+                </span>
+                <button
+                  onClick={async () => {
+                    if (!window.confirm(`Cancel order ${o.client_order_id}?`)) return;
+                    await apiRequest(`/api/trading/orders/${o.id}/cancel`, { method: 'POST' });
+                    await refreshCoreData();
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-red-600 text-white"
+                >
+                  Cancel
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
+
+      {chartEditPos && (
+        <div className="px-3 py-2 bg-amber-500/10 border-b border-amber-500/40 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-terminal-fg">Modify {chartEditPos.pos.trading_symbol} SL/Tgt (Confirm Preview):</span>
+          <input
+            type="number"
+            step="0.05"
+            value={chartEditPos.sl}
+            onChange={(e) => setChartEditPos({ ...chartEditPos, sl: e.target.value })}
+            placeholder="SL"
+            className="w-24 px-2 py-1 rounded bg-terminal-bg border border-terminal-border font-mono"
+          />
+          <input
+            type="number"
+            step="0.05"
+            value={chartEditPos.tgt}
+            onChange={(e) => setChartEditPos({ ...chartEditPos, tgt: e.target.value })}
+            placeholder="Target"
+            className="w-24 px-2 py-1 rounded bg-terminal-bg border border-terminal-border font-mono"
+          />
+          <button
+            onClick={async () => {
+              try {
+                await apiRequest(`/api/trading/positions/${chartEditPos.pos.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({
+                    stop_loss: chartEditPos.sl ? Number(chartEditPos.sl) : null,
+                    target_price: chartEditPos.tgt ? Number(chartEditPos.tgt) : null,
+                  }),
+                });
+                setChartTradeMsg(`Confirmed SL/Target update for ${chartEditPos.pos.trading_symbol}.`);
+                setChartEditPos(null);
+                await refreshCoreData();
+              } catch (err: any) {
+                setChartTradeMsg(`Error: ${err.message}`);
+              }
+            }}
+            className="px-2.5 py-1 rounded bg-blue-600 text-white font-semibold"
+          >
+            Confirm Change
+          </button>
+          <button onClick={() => setChartEditPos(null)} className="px-2 py-1 rounded bg-terminal-bg border border-terminal-border">
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {chartTradeMsg && (
+        <div className="px-3 py-1 bg-blue-500/15 text-blue-400 text-[11px] flex justify-between">
+          <span>{chartTradeMsg}</span>
+          <button onClick={() => setChartTradeMsg(null)}>×</button>
         </div>
       )}
 

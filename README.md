@@ -122,3 +122,19 @@ TradePulse Pro ships in **Paper Trading Mode** with a built-in `SimulatedBrokerA
 - Theoretical Option Greeks (Delta, Gamma, Theta, Vega) and IV are computed via Black-Scholes-Merton (`r = 6.5%`, continuous compounding, zero dividend) when provider Greeks are unavailable.
 - Historical backtests run on historical underlying bars with configurable slippage and brokerage; historical options tick chains are not bundled unless supplied by a connected historical data provider.
 - Technical indicators and candlestick patterns are analytical aids, never guaranteed predictors of future price movements.
+
+---
+
+## Live Broker Connection & SEBI Compliance Checklist
+
+To enable `MANUAL_LIVE` or `AUTO_LIVE` execution on your personal brokerage account:
+
+1. **Select & Configure a Supported Broker (`DHAN`, `ZERODHA_KITE`, `ANGEL_ONE`, `UPSTOX`, `FYERS`):**
+   - Open **Broker Connections**, enter your Client ID, API Key/Secret or daily Access Token, Static IPv4 address, and SEBI Algo ID (`99999` default below 10 orders/sec).
+   - Never enter login PINs or TOTP secrets into automated forms; complete daily OAuth/2FA login on the official broker portal.
+2. **SEBI / Exchange Prerequisites (SEBI Retail Algo Circular 2025/2026):**
+   - Whitelist a dedicated **Static IPv4** in your broker developer portal (note: standard Vercel serverless outbound IPs are dynamic; deploy the backend on a fixed-IP VPS/container or egress proxy when routing real broker orders).
+   - Keep automated order rates within the 10 orders/second threshold unless registered with your exchange via your broker.
+3. **Authorize Live Trading in Backend Environment & Risk Management:**
+   - Save and confirm your **Risk Management** limits (`Confirm Risk Limits Reviewed for Live Mode`).
+   - Set `ALLOW_LIVE_TRADING=true` in your backend `.env` / deployment environment only after completing all Pre-Live Activation Checklist checks (`Broker Auth`, `API Permissions`, `Static IP & Algo ID`, `Synced Funds`, `Healthy Reconciliation`, and backtested strategy for `AUTO_LIVE`).

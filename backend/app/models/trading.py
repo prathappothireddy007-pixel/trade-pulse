@@ -58,6 +58,10 @@ class RiskConfig(Base):
     block_expiry_day_new_entries: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allowed_start_time: Mapped[str] = mapped_column(String(8), nullable=False, default="09:20")
     allowed_end_time: Mapped[str] = mapped_column(String(8), nullable=False, default="15:15")
+    allowed_instruments_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    allowed_strategies_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    prefer_broker_hosted_sl: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    live_reconciliation_ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     cooldown_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -86,6 +90,10 @@ class Order(Base):
     average_fill_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(16, 4), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="CREATED", index=True)
     rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    exchange_order_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    algo_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    margin_required: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False, default=Decimal("0"))
+    broker_charges: Mapped[Decimal] = mapped_column(Numeric(16, 4), nullable=False, default=Decimal("0"))
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="Manual order")
     is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -137,6 +145,9 @@ class Position(Base):
     unrealized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False, default=Decimal("0"))
     charges: Mapped[Decimal] = mapped_column(Numeric(16, 4), nullable=False, default=Decimal("0"))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN", index=True)  # OPEN | CLOSING | CLOSED
+    sl_order_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    target_order_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    protection_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="BACKEND_MONITORED")  # BROKER_HOSTED | BACKEND_MONITORED
     entry_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     exit_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     risk_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

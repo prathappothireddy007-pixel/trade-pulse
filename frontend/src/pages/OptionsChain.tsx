@@ -5,7 +5,7 @@ import { useAppStore } from '../store/useAppStore';
 import { InfoTooltip } from '../components/common/InfoTooltip';
 
 export const OptionsChain: React.FC = () => {
-  const { refreshCoreData } = useAppStore();
+  const { refreshCoreData, openOrderTicket } = useAppStore();
   const [underlying, setUnderlying] = useState('NIFTY 50');
   const [expiry, setExpiry] = useState<string>('');
   const [filterType, setFilterType] = useState('ALL');
@@ -252,14 +252,23 @@ export const OptionsChain: React.FC = () => {
           <tbody className="divide-y divide-terminal-border/50">
             {(chain?.rows || []).map((row: any) => (
               <tr key={row.strike_price} className={row.is_atm ? 'bg-amber-500/15' : 'hover:bg-terminal-card/50'}>
-                <td className="px-2 py-2">
+                <td className="px-2 py-2 whitespace-nowrap">
                   {row.ce && (
-                    <button
-                      onClick={() => quickBuyOption(row.ce)}
-                      className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px]"
-                    >
-                      Buy CE
-                    </button>
+                    <div className="inline-flex gap-1">
+                      <button
+                        onClick={() => openOrderTicket({ symbol: row.ce.trading_symbol, side: 'BUY', intent: 'OPEN_LONG', optionMeta: row.ce })}
+                        className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px]"
+                      >
+                        Buy CE
+                      </button>
+                      <button
+                        onClick={() => openOrderTicket({ symbol: row.ce.trading_symbol, side: 'SELL', intent: 'OPEN_SHORT', optionMeta: row.ce })}
+                        className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px]"
+                        title="Open Short CE (uncovered selling disabled by default)"
+                      >
+                        Sell CE
+                      </button>
+                    </div>
                   )}
                 </td>
                 <td className="px-2 py-2 text-terminal-muted">{row.ce ? (row.ce.oi / 1000).toFixed(0) + 'k' : '-'}</td>
@@ -282,14 +291,23 @@ export const OptionsChain: React.FC = () => {
                 <td className="hidden md:table-cell px-2 py-2 text-terminal-muted">{row.pe?.iv_pct ?? '-'}</td>
                 <td className="px-2 py-2 text-terminal-muted">{row.pe ? (row.pe.volume / 1000).toFixed(0) + 'k' : '-'}</td>
                 <td className="px-2 py-2 text-terminal-muted">{row.pe ? (row.pe.oi / 1000).toFixed(0) + 'k' : '-'}</td>
-                <td className="px-2 py-2">
+                <td className="px-2 py-2 whitespace-nowrap">
                   {row.pe && (
-                    <button
-                      onClick={() => quickBuyOption(row.pe)}
-                      className="px-1.5 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white text-[10px]"
-                    >
-                      Buy PE
-                    </button>
+                    <div className="inline-flex gap-1">
+                      <button
+                        onClick={() => openOrderTicket({ symbol: row.pe.trading_symbol, side: 'BUY', intent: 'OPEN_LONG', optionMeta: row.pe })}
+                        className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px]"
+                      >
+                        Buy PE
+                      </button>
+                      <button
+                        onClick={() => openOrderTicket({ symbol: row.pe.trading_symbol, side: 'SELL', intent: 'OPEN_SHORT', optionMeta: row.pe })}
+                        className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-red-600/80 hover:bg-red-500 text-white text-[10px]"
+                        title="Open Short PE (uncovered selling disabled by default)"
+                      >
+                        Sell PE
+                      </button>
+                    </div>
                   )}
                 </td>
               </tr>
