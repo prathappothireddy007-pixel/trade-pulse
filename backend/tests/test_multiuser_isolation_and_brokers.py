@@ -259,6 +259,33 @@ def test_multiuser_isolation_individual_setup_sync_and_csrf_expiry(db_session):
     orders_b = client.get("/api/trading/orders", headers=hdr_b).json()
     assert all(o["id"] != paper_ord.id for o in orders_b)
 
+    # PENDING_COMPLIANCE with valid daily token still counts as an active session in pre-live checklist
+    from app.engines.risk_engine import risk_engine as re_check
+    pre_chk = re_check.get_prelive_checklist(db_session, uid_a)
+    chk_map = {c["key"]: c for c in pre_chk["checks"]}
+    assert chk_map["broker_auth"]["passed"] is True
+    assert chk_map["sebi_compliance"]["passed"] is False
+
+    # Individual trader can unlock their own INDIVIDUAL connection with valid IPv4 + SEBI compliance (User B still blocked)
+    assert client.post(
+        f"/api/brokers/{conn_a_id}/compliance",
+        headers=hdr_b,
+        json={"static_ip_address": "203.0.113.10", "static_ip_verified": True, "algo_id": "99999", "sebi_compliance_verified": True},
+    ).status_code == 404
+    assert client.post(
+        f"/api/brokers/{conn_a_id}/compliance",
+        headers=hdr_a,
+        json={"static_ip_address": "not-an-ip", "static_ip_verified": True, "algo_id": "99999", "sebi_compliance_verified": True},
+    ).status_code == 400
+    comp_ok = client.post(
+        f"/api/brokers/{conn_a_id}/compliance",
+        headers=hdr_a,
+        json={"static_ip_address": "203.0.113.10", "static_ip_verified": True, "algo_id": "99999", "sebi_compliance_verified": True},
+    )
+    assert comp_ok.status_code == 200
+    assert comp_ok.json()["status"] == "CONNECTED"
+    assert comp_ok.json()["is_enabled"] is True
+
     # Expired session automatically reports RECONNECT_REQUIRED
     db_conn_a = db_session.query(BrokerConnection).filter(BrokerConnection.id == conn_a_id).first()
     db_conn_a.token_expires_at = now_ist() - timedelta(hours=1)

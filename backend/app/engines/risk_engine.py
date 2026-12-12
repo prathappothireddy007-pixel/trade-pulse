@@ -94,20 +94,34 @@ class RiskEngine:
     def get_prelive_checklist(self, db: Session, user_id: int) -> dict[str, Any]:
         cfg = self.get_or_create_config(db, user_id)
         broker = self.get_active_live_broker(db, user_id)
-        any_broker = (
+        now = now_ist()
+        candidates = (
             db.query(BrokerConnection)
-            .filter(BrokerConnection.user_id == user_id, BrokerConnection.broker_name != "SIMULATED")
+            .filter(
+                BrokerConnection.user_id == user_id,
+                BrokerConnection.broker_name != "SIMULATED",
+                BrokerConnection.status != "REVOKED",
+            )
             .order_by(BrokerConnection.updated_at.desc())
-            .first()
+            .all()
         )
+        active_pending = next(
+            (
+                c for c in candidates
+                if c.status in ("CONNECTED", "PENDING_COMPLIANCE")
+                and c.token_expires_at is not None
+                and to_ist(c.token_expires_at) > now
+            ),
+            None,
+        )
+        any_broker = active_pending or (candidates[0] if candidates else None)
         b_ref = broker or any_broker
         perms = (b_ref.permissions_json or {}) if b_ref else {}
         funds = (b_ref.account_funds_json or {}) if b_ref else {}
-        now = now_ist()
 
         token_valid = bool(
             b_ref
-            and b_ref.status == "CONNECTED"
+            and b_ref.status in ("CONNECTED", "PENDING_COMPLIANCE")
             and b_ref.token_expires_at is not None
             and to_ist(b_ref.token_expires_at) > now
         )

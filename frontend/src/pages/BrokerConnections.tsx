@@ -57,6 +57,11 @@ export const BrokerConnections: React.FC = () => {
   const [savingApi, setSavingApi] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [complianceTargetId, setComplianceTargetId] = useState<number | null>(null);
+  const [compIp, setCompIp] = useState('');
+  const [compAlgoId, setCompAlgoId] = useState('99999');
+  const [compIpAck, setCompIpAck] = useState(false);
+  const [savingComp, setSavingComp] = useState(false);
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
 
@@ -170,6 +175,37 @@ export const BrokerConnections: React.FC = () => {
     }
   };
 
+  const openComplianceEditor = (c: BrokerConnectionItem) => {
+    setComplianceTargetId(c.id);
+    setCompIp(c.static_ip_address || '');
+    setCompAlgoId(c.algo_id || '99999');
+    setCompIpAck(Boolean(c.sebi_compliance_verified && c.static_ip_verified));
+  };
+
+  const submitCompliance = async (e: React.FormEvent, c: BrokerConnectionItem) => {
+    e.preventDefault();
+    setSavingComp(true);
+    try {
+      await apiRequest(`/api/brokers/${c.id}/compliance`, {
+        method: 'POST',
+        body: JSON.stringify({
+          static_ip_address: compIp.trim(),
+          static_ip_verified: compIpAck,
+          algo_id: compAlgoId.trim() || '99999',
+          sebi_compliance_verified: compIpAck,
+        }),
+      });
+      toast.success(`${c.display_name} Static IPv4 & SEBI compliance verified.`);
+      setComplianceTargetId(null);
+      await load();
+      await refreshCoreData();
+    } catch (err: any) {
+      toast.error(err.message || 'Could not save compliance settings.');
+    } finally {
+      setSavingComp(false);
+    }
+  };
+
   const confirmRevoke = async () => {
     if (!revokeTarget) return;
     try {
@@ -263,6 +299,62 @@ export const BrokerConnections: React.FC = () => {
                       >
                         Reconnect Account
                       </Button>
+                    )}
+                  </div>
+                )}
+
+                {isCompliantPending && (
+                  <div className="p-2.5 rounded-xl bg-warn/10 border border-warn/40 space-y-2.5 text-2xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-warn">
+                      <span className="flex items-start gap-1.5 leading-relaxed">
+                        <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>
+                          Your <strong>{c.display_name}</strong> daily session is active &amp; synced. Complete Static IPv4 &amp; SEBI compliance below (and confirm Risk Limits) to unlock Manual Live / Auto Live.
+                        </span>
+                      </span>
+                      {c.connection_mode !== 'PLATFORM_OAUTH' && complianceTargetId !== c.id && (
+                        <Button size="sm" variant="primary" onClick={() => openComplianceEditor(c)}>
+                          Unlock Live Trading
+                        </Button>
+                      )}
+                    </div>
+
+                    {complianceTargetId === c.id && c.connection_mode !== 'PLATFORM_OAUTH' && (
+                      <form onSubmit={(e) => submitCompliance(e, c)} className="pt-2 border-t border-warn/30 space-y-2.5 text-terminal-fg">
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          <Input
+                            label="Whitelisted Static IPv4"
+                            mono
+                            required
+                            value={compIp}
+                            onChange={(e) => setCompIp(e.target.value)}
+                            placeholder="e.g. 203.0.113.10"
+                          />
+                          <Input
+                            label="Exchange Algo ID"
+                            mono
+                            value={compAlgoId}
+                            onChange={(e) => setCompAlgoId(e.target.value)}
+                            placeholder="99999"
+                          />
+                        </div>
+                        <label className="flex items-start gap-2 cursor-pointer text-terminal-muted leading-relaxed">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={compIpAck}
+                            onChange={(e) => setCompIpAck(e.target.checked)}
+                            required
+                          />
+                          <span>
+                            I confirm this Static IPv4 is whitelisted in my {c.display_name} API app and comply with SEBI retail algo rules (note: Vercel serverless uses dynamic IPs; continuous static-IP live routing requires a static-IP host).
+                          </span>
+                        </label>
+                        <div className="flex justify-end gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => setComplianceTargetId(null)}>Cancel</Button>
+                          <Button type="submit" size="sm" variant="success" loading={savingComp}>Verify &amp; Unlock</Button>
+                        </div>
+                      </form>
                     )}
                   </div>
                 )}

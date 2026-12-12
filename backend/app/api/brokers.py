@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 import hashlib
+import ipaddress
 import secrets
 from typing import Any, Optional
 from urllib.parse import quote
@@ -995,26 +996,41 @@ class ComplianceUpdateReq(BaseModel):
 
 
 @router.post("/{conn_id}/compliance")
-def update_compliance(conn_id: int, req: ComplianceUpdateReq, current_user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def update_compliance(conn_id: int, req: ComplianceUpdateReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     conn = db.query(BrokerConnection).filter(BrokerConnection.id == conn_id, BrokerConnection.user_id == current_user.id).first()
     if not conn or conn.broker_name == "SIMULATED":
         raise HTTPException(status_code=404, detail="Live broker connection not found.")
-    conn.static_ip_address = sanitize_text(req.static_ip_address)
-    conn.static_ip_verified = bool(req.static_ip_verified and conn.static_ip_address)
+    if (conn.connection_mode or "INDIVIDUAL") != "INDIVIDUAL" and (current_user.role or "").upper() != "ADMIN":
+        raise HTTPException(status_code=403, detail="Platform broker compliance is managed by an administrator.")
+
+    ip_clean = sanitize_text(req.static_ip_address)
+    if req.static_ip_verified:
+        if not ip_clean:
+            raise HTTPException(status_code=400, detail="Enter the Static IPv4 address whitelisted with your broker.")
+        try:
+            ipaddress.IPv4Address(ip_clean)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Static IP must be a valid IPv4 address (e.g. 203.0.113.10).")
+
+    conn.static_ip_address = ip_clean
+    conn.static_ip_verified = bool(req.static_ip_verified and ip_clean)
     conn.algo_id = sanitize_text(req.algo_id) or "99999"
-    conn.sebi_compliance_verified = req.sebi_compliance_verified
+    conn.sebi_compliance_verified = bool(req.sebi_compliance_verified)
     perms = dict(DEFAULT_PERMISSIONS)
     perms.update(conn.permissions_json or {})
     for k, v in (req.permissions or {}).items():
         if k in perms:
             perms[k] = bool(v)
+    if conn.sebi_compliance_verified and conn.static_ip_verified:
+        perms["auto_orders"] = True
     conn.permissions_json = perms
 
     # Enable only if already authenticated with valid token + SEBI/Static IP complete
-    if conn.status in ("CONNECTED", "PENDING_COMPLIANCE") and conn.token_expires_at and conn.token_expires_at > now_ist():
+    if conn.status in ("CONNECTED", "PENDING_COMPLIANCE") and conn.token_expires_at and to_ist(conn.token_expires_at) > now_ist():
         if conn.sebi_compliance_verified and conn.static_ip_verified:
             conn.status = "CONNECTED"
             conn.is_enabled = True
+            conn.notes = f"SEBI compliance & Static IPv4 ({conn.static_ip_address}) verified. Live execution unlocked."
         else:
             conn.status = "PENDING_COMPLIANCE"
             conn.is_enabled = False
