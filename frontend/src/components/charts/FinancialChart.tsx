@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ColorType, createChart, IChartApi, ISeriesApi, LineStyle, SeriesMarker, Time } from 'lightweight-charts';
 import { motion } from 'framer-motion';
 import {
@@ -92,16 +93,54 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
   const replayActive = marketStatus?.replay_active ?? false;
   const popoverRef = useRef<HTMLDivElement>(null);
+  const popoverMenuRef = useRef<HTMLDivElement>(null);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+
+  const updatePopoverPosition = () => {
+    const anchor = popoverRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(304, Math.max(240, window.innerWidth - 24));
+    const preferredLeft = rect.right - width >= 12 ? rect.right - width : rect.left;
+    const left = Math.max(12, Math.min(preferredLeft, window.innerWidth - width - 12));
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const openUpward = spaceBelow < 220 && rect.top > spaceBelow;
+    const top = openUpward
+      ? Math.max(12, rect.top - Math.min(340, rect.top - 12) - 6)
+      : rect.bottom + 6;
+    const maxHeight = openUpward
+      ? Math.max(180, rect.top - top - 6)
+      : Math.max(180, window.innerHeight - top - 12);
+    setPopoverCoords({ top, left, width, maxHeight });
+  };
 
   useEffect(() => {
+    if (!indicatorsOpen) return;
+    updatePopoverPosition();
     const handleOut = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        (!popoverMenuRef.current || !popoverMenuRef.current.contains(target))
+      ) {
         setIndicatorsOpen(false);
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIndicatorsOpen(false);
+    };
     document.addEventListener('mousedown', handleOut);
-    return () => document.removeEventListener('mousedown', handleOut);
-  }, []);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', updatePopoverPosition);
+    window.addEventListener('scroll', updatePopoverPosition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOut);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', updatePopoverPosition);
+      window.removeEventListener('scroll', updatePopoverPosition, true);
+    };
+  }, [indicatorsOpen]);
 
   const fetchChartData = async () => {
     try {
@@ -467,8 +506,18 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
               Indicators ({activeOverlays.length})
             </Button>
 
-            {indicatorsOpen && (
-              <div className="absolute right-0 mt-1.5 z-50 w-72 rounded-xl bg-terminal-surface border border-terminal-border-hi shadow-card-hover p-3 space-y-3 text-xs">
+            {indicatorsOpen && popoverCoords && createPortal(
+              <div
+                ref={popoverMenuRef}
+                style={{
+                  position: 'fixed',
+                  top: popoverCoords.top,
+                  left: popoverCoords.left,
+                  width: popoverCoords.width,
+                  maxHeight: popoverCoords.maxHeight,
+                }}
+                className="z-[70] overflow-y-auto rounded-xl bg-terminal-surface border border-terminal-border-hi shadow-card-hover p-3 space-y-3 text-xs"
+              >
                 <div>
                   <div className="tp-label mb-1.5">Overlays &amp; Studies</div>
                   <div className="flex flex-wrap gap-1.5">
@@ -523,7 +572,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
                       value={lineInput}
                       onChange={(e) => setLineInput(e.target.value)}
                       placeholder="Price..."
-                      className="h-7 flex-1 px-2 rounded-md bg-terminal-bg border border-terminal-border text-xs tp-num text-terminal-fg"
+                      className="h-7 flex-1 min-w-0 px-2 rounded-md bg-terminal-bg border border-terminal-border text-xs tp-num text-terminal-fg"
                     />
                     <Button
                       size="sm"
@@ -545,7 +594,8 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
                     )}
                   </div>
                 </div>
-              </div>
+              </div>,
+              document.body
             )}
           </div>
 
