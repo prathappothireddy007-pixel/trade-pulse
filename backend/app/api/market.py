@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
 from app.core.market_hours import get_market_status
 from app.engines.candlestick import to_heikin_ashi
@@ -408,6 +408,6 @@ def toggle_favorite(item_id: int, current_user: User = Depends(get_current_user)
 
 
 @router.post("/simulate-interruption")
-def toggle_interruption(interrupted: bool, current_user: User = Depends(get_current_user)):
+def toggle_interruption(interrupted: bool, current_user: User = Depends(require_admin)):
     market_data_engine.set_interruption(interrupted)
     return {"feed_interrupted": market_data_engine.is_interrupted()}

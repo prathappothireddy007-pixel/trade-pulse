@@ -40,8 +40,12 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720  # 12 hours
     ENCRYPTION_KEY: str
 
-    # Cron protection
+    # Cron & Admin Bootstrap protection
     CRON_SECRET: str = ""
+    ADMIN_USERNAME: str = ""
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
+    ADMIN_BOOTSTRAP_SECRET: str = ""
 
     # CORS (includes Capacitor Android/iOS native WebView origins)
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://localhost,http://localhost,capacitor://localhost"

@@ -1,20 +1,27 @@
 from datetime import datetime, timedelta
+import hashlib
+import secrets
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from urllib.parse import quote
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.auth import _provision_user_workspace
+from app.api.deps import bearer_scheme, get_current_user, require_admin
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.market_hours import now_ist
-from app.core.security import SecretVault, mask_secret, sanitize_text
+from app.core.security import SecretVault, create_access_token, decode_access_token, hash_password, mask_secret, sanitize_text
 from app.engines.broker_adapter import (
     SUPPORTED_BROKERS,
     ZerodhaKiteAdapter,
+    build_official_oauth_start_url,
+    exchange_official_oauth_callback,
     get_live_broker_adapter,
 )
-from app.models.analytics import AuditLog, BrokerConnection
+from app.models.analytics import AuditLog, BrokerAppConfig, BrokerConnection, BrokerOAuthHandoff
 from app.models.user import User
 
 router = APIRouter(prefix="/api/brokers", tags=["Broker Integration"])
@@ -57,9 +64,315 @@ def _serialize_connection(r: BrokerConnection) -> dict[str, Any]:
     }
 
 
+def _get_optional_user(creds=Depends(bearer_scheme), db: Session = Depends(get_db)) -> Optional[User]:
+    if not creds or not creds.credentials:
+        return None
+    payload = decode_access_token(creds.credentials)
+    if not payload or not payload.get("sub"):
+        return None
+    user = db.query(User).filter(User.id == int(payload["sub"]), User.is_active == True).first()
+    if not user:
+        return None
+    if payload.get("tv") is not None and int(payload["tv"]) != user.token_version:
+        return None
+    return user
+
+
+def _backend_base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _safe_frontend_origin(request: Request, candidate: Optional[str] = None) -> str:
+    origin = (candidate or request.headers.get("origin") or "").strip().rstrip("/")
+    allowed = set(settings.cors_origin_list)
+    base = _backend_base_url(request)
+    if origin and (origin in allowed or origin == base):
+        return origin
+    return base
+
+
 @router.get("/supported")
 def list_supported_brokers():
     return SUPPORTED_BROKERS
+
+
+@router.get("/catalog")
+def public_broker_catalog(db: Session = Depends(get_db)):
+    """Non-technical broker catalog for traders — never exposes API keys, secrets, or redirect URIs."""
+    configs = {c.broker_name: c for c in db.query(BrokerAppConfig).all()}
+    items = []
+    for bname, meta in SUPPORTED_BROKERS.items():
+        if bname == "SIMULATED":
+            continue
+        cfg = configs.get(bname)
+        is_ready = bool(cfg and cfg.is_enabled_for_traders and cfg.credentials_validated)
+        if is_ready:
+            summary = "Ready — Sign in cleanly through official broker authentication."
+        elif cfg and cfg.credentials_validated:
+            summary = "Configured by administrator — awaiting activation."
+        else:
+            summary = "Not set up yet — ask your administrator to complete the 1-time broker setup."
+        items.append({
+            "broker_name": bname,
+            "display_name": meta["name"],
+            "trader_auth_label": meta.get("trader_auth_label") or meta["auth_method"],
+            "trader_auth_description": meta.get("trader_auth_description") or "",
+            "oauth_supported": bool(meta.get("oauth_supported", False)),
+            "supports_sandbox": bool(meta.get("supports_sandbox", False)),
+            "is_ready_for_traders": is_ready,
+            "readiness_status": cfg.readiness_status if cfg else "NOT_CONFIGURED",
+            "status_summary": summary,
+            "docs_url": meta.get("docs_url", ""),
+        })
+    return {"brokers": items}
+
+
+class OAuthStartReq(BaseModel):
+    broker_name: str
+    flow_intent: str = "connect"  # login | connect
+    return_origin: Optional[str] = None
+
+
+@router.post("/oauth/start")
+def start_official_broker_oauth(
+    req: OAuthStartReq,
+    request: Request,
+    response: Response,
+    current_user: Optional[User] = Depends(_get_optional_user),
+    db: Session = Depends(get_db),
+):
+    bname = req.broker_name.upper().strip()
+    if bname not in SUPPORTED_BROKERS or bname == "SIMULATED":
+        raise HTTPException(status_code=400, detail=f"Unsupported broker: {bname}")
+
+    app_cfg = db.query(BrokerAppConfig).filter(BrokerAppConfig.broker_name == bname).first()
+    is_admin = bool(current_user and (current_user.role or "").upper() == "ADMIN")
+    if not app_cfg or not app_cfg.credentials_validated:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{SUPPORTED_BROKERS[bname]['name']} is not configured yet. Ask your administrator to complete the one-time broker setup.",
+        )
+    if not app_cfg.is_enabled_for_traders and not is_admin:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{SUPPORTED_BROKERS[bname]['name']} is currently disabled by your administrator.",
+        )
+
+    app_creds = vault.decrypt_json(app_cfg.encrypted_app_credentials)
+    callback_url = app_cfg.redirect_uri or f"{_backend_base_url(request)}/api/brokers/callback/{bname}"
+    frontend_origin = _safe_frontend_origin(request, req.return_origin)
+    intent = "login" if (not current_user or req.flow_intent == "login") else "connect"
+    state_token = create_access_token(
+        subject=str(current_user.id) if current_user else "0",
+        extra={
+            "purpose": "broker_oauth_state",
+            "broker_name": bname,
+            "flow_intent": intent,
+            "frontend_origin": frontend_origin,
+            "nonce": secrets.token_hex(8),
+        },
+        expires_minutes=15,
+    )
+    res = build_official_oauth_start_url(bname, app_creds, callback_url, state=state_token)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("message") or "Unable to initiate official broker sign-in.")
+
+    response.set_cookie(
+        key="tp_oauth_state",
+        value=state_token,
+        max_age=900,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {
+        "oauth_url": res["oauth_url"],
+        "flow": res.get("flow", "OAUTH"),
+        "broker_name": bname,
+        "display_name": SUPPORTED_BROKERS[bname]["name"],
+    }
+
+
+def complete_official_oauth_callback(
+    broker_name: str,
+    params: dict[str, str],
+    cookie_state: Optional[str],
+    default_frontend_origin: str,
+    default_callback_url: str,
+    db: Session,
+    http_client=None,
+) -> dict[str, Any]:
+    bname = broker_name.upper().strip()
+    if bname not in SUPPORTED_BROKERS or bname == "SIMULATED":
+        return {"ok": False, "redirect_url": f"{default_frontend_origin}/?broker_error={quote('Unsupported broker callback.')}"}
+
+    err_param = params.get("error_description") or params.get("error") or params.get("message")
+    if (params.get("status") or "").lower() == "error" or params.get("error"):
+        msg = sanitize_text(err_param or f"{SUPPORTED_BROKERS[bname]['name']} login was cancelled or denied.")
+        return {"ok": False, "redirect_url": f"{default_frontend_origin}/?broker_error={quote(msg)}"}
+
+    raw_state = (params.get("state") or cookie_state or "").strip()
+    state_payload = decode_access_token(raw_state) if raw_state else None
+    if not state_payload or state_payload.get("purpose") != "broker_oauth_state" or state_payload.get("broker_name") != bname:
+        msg = "Security verification expired or invalid during broker login. Please try connecting again."
+        return {"ok": False, "redirect_url": f"{default_frontend_origin}/?broker_error={quote(msg)}"}
+
+    frontend_origin = state_payload.get("frontend_origin") or default_frontend_origin
+    app_cfg = db.query(BrokerAppConfig).filter(BrokerAppConfig.broker_name == bname).first()
+    if not app_cfg or not app_cfg.encrypted_app_credentials:
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?broker_error={quote('Broker application setup missing.')}"}
+
+    app_creds = vault.decrypt_json(app_cfg.encrypted_app_credentials)
+    callback_url = app_cfg.redirect_uri or default_callback_url
+    exchanged = exchange_official_oauth_callback(bname, app_creds, callback_url, params, http_client=http_client)
+    if not exchanged.get("ok"):
+        msg = exchanged.get("message") or "Could not verify broker authorization."
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?broker_error={quote(msg)}"}
+
+    access_token = exchanged["access_token"]
+    client_id = (exchanged.get("client_id") or app_creds.get("client_id") or "").strip()
+    user_creds = {
+        **app_creds,
+        "client_id": client_id,
+        "access_token": access_token,
+    }
+    adapter = get_live_broker_adapter(bname, user_creds, sandbox_mode=app_cfg.sandbox_mode, http_client=http_client)
+    ver = adapter.verify_session()
+    if not ver.get("connected"):
+        msg = ver.get("message") or "Broker session verification failed."
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?broker_error={quote(msg)}"}
+
+    target_user: Optional[User] = None
+    sub_uid = int(state_payload.get("sub") or 0)
+    if sub_uid > 0:
+        target_user = db.query(User).filter(User.id == sub_uid, User.is_active == True).first()
+
+    if not target_user:
+        # Locate existing trader linked to this broker + client_id or provision a seamless trader account
+        if client_id:
+            existing_conn = (
+                db.query(BrokerConnection)
+                .filter(BrokerConnection.broker_name == bname, BrokerConnection.client_id == client_id)
+                .order_by(BrokerConnection.id.asc())
+                .first()
+            )
+            if existing_conn:
+                target_user = db.query(User).filter(User.id == existing_conn.user_id, User.is_active == True).first()
+
+    if not target_user:
+        safe_cid = "".join(ch for ch in (client_id or secrets.token_hex(3)) if ch.isalnum()).lower() or secrets.token_hex(3)
+        uname = f"{bname.lower()}_{safe_cid}"[:60]
+        if db.query(User).filter(User.username == uname).first():
+            uname = f"{uname[:50]}_{secrets.token_hex(3)}"
+        email = (exchanged.get("email") or "").strip().lower()
+        if not email or db.query(User).filter(User.email == email).first():
+            email = f"{uname}@broker.tradepulse.local"
+        display = sanitize_text(exchanged.get("trader_name") or f"{SUPPORTED_BROKERS[bname]['name']} Trader")
+        target_user = User(
+            username=uname,
+            email=email,
+            full_name=display,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            role="TRADER",
+            is_active=True,
+            is_demo=False,
+            onboarding_completed=True,
+        )
+        db.add(target_user)
+        db.flush()
+        _provision_user_workspace(db, target_user, is_demo=False)
+
+    conn = (
+        db.query(BrokerConnection)
+        .filter(BrokerConnection.user_id == target_user.id, BrokerConnection.broker_name == bname)
+        .first()
+    )
+    if not conn:
+        conn = BrokerConnection(
+            user_id=target_user.id,
+            broker_name=bname,
+            display_name=SUPPORTED_BROKERS[bname]["name"],
+        )
+        db.add(conn)
+
+    now = now_ist()
+    conn.client_id = client_id or conn.client_id or "VERIFIED"
+    conn.encrypted_credentials = vault.encrypt_json(user_creds)
+    conn.sandbox_mode = app_cfg.sandbox_mode
+    conn.sebi_compliance_verified = app_cfg.sebi_compliance_verified
+    conn.static_ip_verified = app_cfg.static_ip_verified
+    conn.static_ip_address = app_cfg.static_ip_address
+    conn.algo_id = app_cfg.algo_id or "99999"
+    conn.account_funds_json = ver.get("funds") or {}
+    exp_iso = ver.get("token_expires_at")
+    conn.token_expires_at = datetime.fromisoformat(exp_iso) if exp_iso else (now + timedelta(hours=18))
+    conn.last_verified_at = now
+    conn.permissions_json = {
+        "market_data": True,
+        "manual_orders": True,
+        "auto_orders": bool(conn.sebi_compliance_verified and conn.static_ip_verified),
+        "derivatives": True,
+        "options_buying": True,
+        "options_selling": False,
+    }
+    if conn.sebi_compliance_verified and conn.static_ip_verified:
+        conn.status = "CONNECTED"
+        conn.is_enabled = True
+        conn.notes = f"Connected via official {SUPPORTED_BROKERS[bname]['name']} login. Equity & margins synced."
+    else:
+        conn.status = "PENDING_COMPLIANCE"
+        conn.is_enabled = False
+        conn.notes = "Official broker login verified & funds synced. Live orders await administrator SEBI/Static IP compliance activation."
+
+    db.add(AuditLog(
+        user_id=target_user.id,
+        action="BROKER_OAUTH_CONNECTED",
+        resource=bname,
+        details_json={"status": conn.status, "flow_intent": state_payload.get("flow_intent")},
+    ))
+
+    if sub_uid <= 0 or state_payload.get("flow_intent") == "login":
+        raw_code = secrets.token_urlsafe(32)
+        db.add(BrokerOAuthHandoff(
+            code_hash=hashlib.sha256(raw_code.encode("utf-8")).hexdigest(),
+            user_id=target_user.id,
+            broker_name=bname,
+            expires_at=now + timedelta(minutes=5),
+            used=False,
+        ))
+        db.commit()
+        return {
+            "ok": True,
+            "user_id": target_user.id,
+            "redirect_url": f"{frontend_origin}/?broker_handoff={quote(raw_code)}&broker={quote(bname)}",
+        }
+
+    db.commit()
+    return {
+        "ok": True,
+        "user_id": target_user.id,
+        "redirect_url": f"{frontend_origin}/?broker_connected={quote(bname)}",
+    }
+
+
+@router.get("/callback/{broker_name}")
+def official_broker_oauth_callback(broker_name: str, request: Request, db: Session = Depends(get_db)):
+    params = {k: str(v) for k, v in request.query_params.items()}
+    cookie_state = request.cookies.get("tp_oauth_state")
+    base = _backend_base_url(request)
+    res = complete_official_oauth_callback(
+        broker_name=broker_name,
+        params=params,
+        cookie_state=cookie_state,
+        default_frontend_origin=base,
+        default_callback_url=f"{base}/api/brokers/callback/{broker_name.upper()}",
+        db=db,
+    )
+    resp = RedirectResponse(url=res["redirect_url"], status_code=302)
+    resp.delete_cookie("tp_oauth_state", path="/")
+    return resp
 
 
 @router.get("/connections")
@@ -81,7 +394,7 @@ class ConnectBrokerReq(BaseModel):
 
 
 @router.post("/connect")
-def save_broker_connection(req: ConnectBrokerReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def save_broker_connection(req: ConnectBrokerReq, current_user: User = Depends(require_admin), db: Session = Depends(get_db)):
     bname = req.broker_name.upper()
     if bname not in SUPPORTED_BROKERS:
         raise HTTPException(status_code=400, detail=f"Unsupported broker: {bname}")
@@ -274,7 +587,7 @@ class ComplianceUpdateReq(BaseModel):
 
 
 @router.post("/{conn_id}/compliance")
-def update_compliance(conn_id: int, req: ComplianceUpdateReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_compliance(conn_id: int, req: ComplianceUpdateReq, current_user: User = Depends(require_admin), db: Session = Depends(get_db)):
     conn = db.query(BrokerConnection).filter(BrokerConnection.id == conn_id, BrokerConnection.user_id == current_user.id).first()
     if not conn or conn.broker_name == "SIMULATED":
         raise HTTPException(status_code=404, detail="Live broker connection not found.")

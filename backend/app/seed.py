@@ -377,4 +377,29 @@ def seed_database(db: Session) -> None:
             execution_mode="PAPER",
         ))
 
+    # Optional env-configured Administrator account (never hardcoded)
+    from app.core.config import get_settings
+    cfg = get_settings()
+    if cfg.ADMIN_USERNAME and cfg.ADMIN_PASSWORD and len(cfg.ADMIN_PASSWORD) >= 8:
+        admin_uname = cfg.ADMIN_USERNAME.strip().lower()
+        admin_email = (cfg.ADMIN_EMAIL or f"{admin_uname}@tradepulse.local").strip().lower()
+        existing_admin = db.query(User).filter(User.username == admin_uname).first()
+        if not existing_admin:
+            admin_user = User(
+                username=admin_uname,
+                email=admin_email,
+                full_name="Platform Administrator",
+                password_hash=hash_password(cfg.ADMIN_PASSWORD),
+                role="ADMIN",
+                is_active=True,
+                is_demo=False,
+                onboarding_completed=True,
+            )
+            db.add(admin_user)
+            db.flush()
+            from app.api.auth import _provision_user_workspace
+            _provision_user_workspace(db, admin_user, is_demo=False)
+        elif existing_admin.role != "ADMIN":
+            existing_admin.role = "ADMIN"
+
     db.commit()

@@ -80,6 +80,7 @@ interface AppState {
   demoLogin: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, email: string, full_name: string, password: string) => Promise<void>;
+  completeBrokerHandoff: (code: string) => Promise<void>;
   logout: () => void;
   refreshCoreData: () => Promise<void>;
   updateQuotesBatch: (batch: QuoteItem[]) => void;
@@ -226,6 +227,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     setAuthToken(res.access_token);
     set({ user: res.user, isAuthenticated: true, authLoading: false });
+    await get().refreshCoreData();
+  },
+
+  completeBrokerHandoff: async (code) => {
+    const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/broker-handoff', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    setAuthToken(res.access_token);
+    const t = localStorage.getItem('tp_theme') ? readStoredTheme() : (res.user.theme || 'dark');
+    applyThemeToDocument(t);
+    set({
+      user: res.user,
+      isAuthenticated: true,
+      authLoading: false,
+      theme: t,
+      language: res.user.language || 'en',
+    });
     await get().refreshCoreData();
   },
 

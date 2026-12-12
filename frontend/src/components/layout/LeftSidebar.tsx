@@ -18,6 +18,7 @@ import {
   BellRing,
   Plug,
   Settings,
+  Shield,
   ChevronLeft,
   ChevronRight,
   X,
@@ -26,7 +27,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { navLabel } from '../../i18n/translations';
 import { NavPageId } from '../../types';
 
-const NAV_ITEMS: { id: NavPageId; icon: React.FC<{ className?: string }> }[] = [
+const NAV_ITEMS: { id: NavPageId; icon: React.FC<{ className?: string }>; adminOnly?: boolean }[] = [
   { id: 'overview', icon: LayoutDashboard },
   { id: 'charts', icon: CandlestickChart },
   { id: 'watchlist', icon: Eye },
@@ -45,6 +46,7 @@ const NAV_ITEMS: { id: NavPageId; icon: React.FC<{ className?: string }> }[] = [
   { id: 'alerts', icon: BellRing },
   { id: 'brokers', icon: Plug },
   { id: 'settings', icon: Settings },
+  { id: 'admin_setup', icon: Shield, adminOnly: true },
 ];
 
 export const LeftSidebar: React.FC = () => {
@@ -60,10 +62,12 @@ export const LeftSidebar: React.FC = () => {
     brokerConnections,
   } = useAppStore();
   const activeLiveBroker = brokerConnections.find((b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED');
+  const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
+  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
   const renderList = (collapsed: boolean) => (
     <nav className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
-      {NAV_ITEMS.map(({ id, icon: Icon }) => {
+      {visibleItems.map(({ id, icon: Icon }) => {
         const active = activePage === id;
         return (
           <button

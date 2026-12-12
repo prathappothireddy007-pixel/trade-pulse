@@ -15,73 +15,109 @@ SUPPORTED_BROKERS: dict[str, dict[str, Any]] = {
         "name": "Simulated Paper Broker",
         "supports_live": False,
         "supports_sandbox": True,
+        "oauth_supported": False,
         "supported_products": ["MIS", "NRML", "CNC"],
         "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
         "max_orders_per_sec": 10,
         "auth_method": "Internal Simulation Engine",
+        "trader_auth_label": "Built-in Virtual Paper Trading",
+        "trader_auth_description": "Instant virtual account with ₹10,00,000 simulated funds. No broker account needed.",
         "docs_url": "",
+        "developer_portal_url": "",
+        "api_cost_summary": "Free built-in simulation.",
+        "required_permissions_summary": ["Virtual Market Replay", "Simulated Paper Execution"],
         "required_fields": [],
         "sebi_notes": "Virtual execution only. Orders never leave TradePulse Pro.",
-    },
-    "DHAN": {
-        "name": "DhanHQ API v2",
-        "supports_live": True,
-        "supports_sandbox": True,
-        "supported_products": ["MIS", "NRML", "CNC"],
-        "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
-        "max_orders_per_sec": 10,
-        "auth_method": "Dhan Client ID + Daily Access Token (or Sandbox Token)",
-        "docs_url": "https://dhanhq.co/docs/v2/",
-        "required_fields": ["client_id", "access_token"],
-        "sebi_notes": "Requires Dhan Data/Trading API activation, registered Static IPv4 whitelist, daily token generation, and SEBI Algo ID tagging.",
     },
     "ZERODHA_KITE": {
         "name": "Zerodha Kite Connect v3",
         "supports_live": True,
         "supports_sandbox": False,
+        "oauth_supported": True,
         "supported_products": ["MIS", "NRML", "CNC"],
         "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
         "max_orders_per_sec": 10,
         "auth_method": "Official OAuth2 / Kite Connect API Key + Daily Request Token",
+        "trader_auth_label": "Official Zerodha Kite Sign-In",
+        "trader_auth_description": "Sign in safely on Zerodha's official page using your Zerodha User ID, password, and 2FA/App Code.",
         "docs_url": "https://kite.trade/docs/connect/v3/",
-        "required_fields": ["api_key", "api_secret", "client_id"],
-        "sebi_notes": "Requires Kite Connect app subscription, daily 06:00 IST OAuth re-login, SEBI/NSE static IP whitelisting, and retail algo registration above 10 OPS.",
+        "developer_portal_url": "https://developers.kite.trade/",
+        "api_cost_summary": "Zerodha charges a monthly Kite Connect subscription (check Kite Connect Personal vs Connect paid plan tariff on developers.kite.trade).",
+        "required_permissions_summary": ["User Profile & Margins", "Live Order Execution", "Portfolio & Holdings", "Historical/Quote Access (add-on if subscribed)"],
+        "required_fields": ["api_key", "api_secret"],
+        "sebi_notes": "Requires Kite Connect app registration, daily 06:00 IST OAuth re-login, SEBI/NSE static IP whitelisting, and retail algo registration above 10 OPS.",
     },
-    "ANGEL_ONE": {
-        "name": "Angel One SmartAPI",
+    "DHAN": {
+        "name": "DhanHQ API v2",
         "supports_live": True,
-        "supports_sandbox": False,
+        "supports_sandbox": True,
+        "oauth_supported": True,
         "supported_products": ["MIS", "NRML", "CNC"],
         "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
         "max_orders_per_sec": 10,
-        "auth_method": "Official SmartAPI Key + Client Code + Daily Session JWT",
-        "docs_url": "https://smartapi.angelbroking.com/docs",
-        "required_fields": ["api_key", "client_id", "access_token"],
-        "sebi_notes": "Never store login PIN or TOTP secrets; use daily SmartAPI OAuth/session JWT with registered static IP.",
+        "auth_method": "Official Dhan Consent OAuth2 or Registered Daily Access Token",
+        "trader_auth_label": "Official Dhan Sign-In",
+        "trader_auth_description": "Authorize TradePulse Pro safely through Dhan's official consent login without sharing your PIN or OTP with us.",
+        "docs_url": "https://dhanhq.co/docs/v2/",
+        "developer_portal_url": "https://web.dhan.co/",
+        "api_cost_summary": "Check DhanHQ Trading & Data API tariff sheet on dhanhq.co (Trading APIs are generally available at low/zero fee for active Dhan accounts; Data APIs may carry a monthly plan).",
+        "required_permissions_summary": ["Order Placement & Modification", "Funds & Margin Sync", "Holdings & Positions", "Optional Sandbox Testing"],
+        "required_fields": ["client_id", "api_key", "api_secret"],
+        "sebi_notes": "Requires Dhan Data/Trading API activation, registered Static IPv4 whitelist, daily 24h session authorization, and SEBI Algo ID tagging.",
     },
     "UPSTOX": {
         "name": "Upstox API v2",
         "supports_live": True,
         "supports_sandbox": True,
+        "oauth_supported": True,
         "supported_products": ["MIS", "NRML", "CNC"],
         "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
         "max_orders_per_sec": 10,
         "auth_method": "Official OAuth2 Authorization Code Flow",
+        "trader_auth_label": "Official Upstox Sign-In",
+        "trader_auth_description": "Sign in on Upstox's official authorization dialog with your mobile/OTP and PIN directly on Upstox.",
         "docs_url": "https://upstox.com/developer/api-documentation/",
-        "required_fields": ["api_key", "api_secret", "redirect_uri"],
+        "developer_portal_url": "https://account.upstox.com/developer/apps",
+        "api_cost_summary": "Upstox API access is typically free with an Upstox trading account (verify current Upstox Developer tariff for Pro/Plus add-ons).",
+        "required_permissions_summary": ["OAuth2 Authorization Code", "Funds & Margin", "Order Routing", "Portfolio Holdings"],
+        "required_fields": ["api_key", "api_secret"],
         "sebi_notes": "Requires daily OAuth2 token refresh at ~03:30 IST, static IPv4 whitelisting, and exchange algo order tagging.",
     },
     "FYERS": {
         "name": "Fyers API v3",
         "supports_live": True,
         "supports_sandbox": False,
+        "oauth_supported": True,
         "supported_products": ["MIS", "NRML", "CNC"],
         "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
         "max_orders_per_sec": 10,
         "auth_method": "Official OAuth2 App ID + Secret Hash + Auth Code",
+        "trader_auth_label": "Official Fyers Sign-In",
+        "trader_auth_description": "Sign in on Fyers's official login portal and return straight to your dashboard.",
         "docs_url": "https://myapi.fyers.in/docsv3",
-        "required_fields": ["app_id", "secret_key", "redirect_uri"],
+        "developer_portal_url": "https://myapi.fyers.in/dashboard/",
+        "api_cost_summary": "Fyers API v3 is generally free for Fyers clients (confirm current Fyers MyAPI terms on myapi.fyers.in).",
+        "required_permissions_summary": ["OAuth2 Auth Code", "Funds & Margin Limits", "Live Orders & Positions"],
+        "required_fields": ["api_key", "api_secret"],
         "sebi_notes": "Requires Fyers API v3 app approval, daily OAuth login, and static IPv4 compliance.",
+    },
+    "ANGEL_ONE": {
+        "name": "Angel One SmartAPI",
+        "supports_live": True,
+        "supports_sandbox": False,
+        "oauth_supported": True,
+        "supported_products": ["MIS", "NRML", "CNC"],
+        "supported_order_types": ["MARKET", "LIMIT", "SL", "SL-M"],
+        "max_orders_per_sec": 10,
+        "auth_method": "Official SmartAPI Publisher Login (OAuth Redirect)",
+        "trader_auth_label": "Official Angel One SmartAPI Sign-In",
+        "trader_auth_description": "Redirects to Angel One's official SmartAPI login so you enter your Client ID, PIN & TOTP only on Angel One.",
+        "docs_url": "https://smartapi.angelbroking.com/docs",
+        "developer_portal_url": "https://smartapi.angelbroking.com/",
+        "api_cost_summary": "Angel One SmartAPI is generally free for Angel One demat holders (verify current SmartAPI rate/IP policies).",
+        "required_permissions_summary": ["SmartAPI Publisher Login", "RMS Funds & Margin", "Order Book & Placement"],
+        "required_fields": ["api_key"],
+        "sebi_notes": "Never store login PIN or TOTP secrets; use official SmartAPI publisher OAuth redirect with registered static IP.",
     },
 }
 
@@ -489,8 +525,13 @@ class ZerodhaKiteAdapter(BaseHTTPLiveBrokerAdapter):
         return {"Authorization": f"token {self.api_key}:{self.access_token}", "X-Kite-Version": "3"}
 
     @staticmethod
-    def build_oauth_login_url(api_key: str) -> str:
-        return f"https://kite.zerodha.com/connect/login?v=3&api_key={api_key}"
+    def build_oauth_login_url(api_key: str, state: str = "") -> str:
+        from urllib.parse import quote
+
+        url = f"https://kite.zerodha.com/connect/login?v=3&api_key={quote(api_key)}"
+        if state:
+            url += f"&redirect_params={quote(f'state={state}', safe='')}"
+        return url
 
     def exchange_request_token(self, request_token: str) -> dict[str, Any]:
         checksum = hashlib.sha256(f"{self.api_key}{request_token}{self.api_secret}".encode("utf-8")).hexdigest()
@@ -810,3 +851,195 @@ def get_live_broker_adapter(
     if b in ("ANGEL_ONE", "UPSTOX", "FYERS"):
         return GenericOfficialRestAdapter(b, credentials, http_client=http_client)
     raise ValueError(f"Unsupported live broker adapter: {broker_name}")
+
+
+def build_official_oauth_start_url(
+    broker_name: str,
+    app_creds: dict[str, Any],
+    redirect_uri: str,
+    state: str,
+    http_client: Optional[httpx.Client] = None,
+) -> dict[str, Any]:
+    """Builds the official broker OAuth authorization URL without exposing secrets."""
+    from urllib.parse import quote
+
+    b = broker_name.upper()
+    api_key = str(app_creds.get("api_key") or app_creds.get("app_id") or "").strip()
+    api_secret = str(app_creds.get("api_secret") or app_creds.get("secret_key") or "").strip()
+    client_id = str(app_creds.get("client_id") or "").strip()
+
+    if b == "ZERODHA_KITE":
+        if not api_key:
+            return {"ok": False, "message": "Zerodha Kite API Key is not configured yet."}
+        return {
+            "ok": True,
+            "flow": "REQUEST_TOKEN",
+            "oauth_url": ZerodhaKiteAdapter.build_oauth_login_url(api_key, state=state),
+        }
+
+    if b == "UPSTOX":
+        if not api_key or not redirect_uri:
+            return {"ok": False, "message": "Upstox API Key and Redirect URI must be configured by your administrator."}
+        url = (
+            f"https://api.upstox.com/v2/login/authorization/dialog"
+            f"?response_type=code&client_id={quote(api_key)}&redirect_uri={quote(redirect_uri, safe='')}&state={quote(state)}"
+        )
+        return {"ok": True, "flow": "AUTH_CODE", "oauth_url": url}
+
+    if b == "FYERS":
+        if not api_key or not redirect_uri:
+            return {"ok": False, "message": "Fyers App ID and Redirect URI must be configured by your administrator."}
+        url = (
+            f"https://api-t1.fyers.in/api/v3/generate-authcode"
+            f"?client_id={quote(api_key)}&redirect_uri={quote(redirect_uri, safe='')}&response_type=code&state={quote(state)}"
+        )
+        return {"ok": True, "flow": "AUTH_CODE", "oauth_url": url}
+
+    if b == "ANGEL_ONE":
+        if not api_key:
+            return {"ok": False, "message": "Angel One SmartAPI Key is not configured yet."}
+        url = f"https://smartapi.angelbroking.com/publisher-login?api_key={quote(api_key)}&state={quote(state)}"
+        return {"ok": True, "flow": "PUBLISHER_LOGIN", "oauth_url": url}
+
+    if b == "DHAN":
+        if not client_id or not api_key or not api_secret:
+            return {
+                "ok": False,
+                "message": "Dhan consent OAuth requires Client ID, App ID, and App Secret configured in the Admin Setup Wizard.",
+            }
+        headers = {"app_id": api_key, "app_secret": api_secret, "Content-Type": "application/json"}
+        url = f"https://auth.dhan.co/app/generate-consent?client_id={quote(client_id)}"
+        try:
+            if http_client is not None:
+                resp = http_client.post(url, headers=headers, timeout=10.0)
+            else:
+                with httpx.Client(timeout=10.0) as client:
+                    resp = client.post(url, headers=headers)
+            payload = resp.json() if resp.content else {}
+            consent_id = payload.get("consentAppId")
+            if resp.status_code in (200, 201) and consent_id:
+                return {
+                    "ok": True,
+                    "flow": "DHAN_CONSENT",
+                    "oauth_url": f"https://auth.dhan.co/login/consentApp-login?consentAppId={quote(str(consent_id))}",
+                }
+            return {
+                "ok": False,
+                "message": payload.get("errorMessage") or payload.get("message") or f"Dhan consent initiation failed (HTTP {resp.status_code}).",
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Dhan consent login error: {exc}"}
+
+    return {"ok": False, "message": f"OAuth login not supported for {b}."}
+
+
+def exchange_official_oauth_callback(
+    broker_name: str,
+    app_creds: dict[str, Any],
+    redirect_uri: str,
+    params: dict[str, str],
+    http_client: Optional[httpx.Client] = None,
+) -> dict[str, Any]:
+    """Exchanges the official broker callback code/token for an access_token cleanly on the backend."""
+    b = broker_name.upper()
+    api_key = str(app_creds.get("api_key") or app_creds.get("app_id") or "").strip()
+    api_secret = str(app_creds.get("api_secret") or app_creds.get("secret_key") or "").strip()
+
+    if b == "ZERODHA_KITE":
+        request_token = (params.get("request_token") or "").strip()
+        if not request_token:
+            return {"ok": False, "message": "Zerodha did not return a valid request_token."}
+        adapter = ZerodhaKiteAdapter({"api_key": api_key, "api_secret": api_secret}, http_client=http_client)
+        res = adapter.exchange_request_token(request_token)
+        if not res.get("ok"):
+            return res
+        return {
+            "ok": True,
+            "access_token": res["access_token"],
+            "client_id": str(res.get("user_id") or app_creds.get("client_id") or "").strip(),
+        }
+
+    if b == "UPSTOX":
+        code = (params.get("code") or "").strip()
+        if not code:
+            return {"ok": False, "message": "Upstox did not return an authorization code."}
+        form = {
+            "code": code,
+            "client_id": api_key,
+            "client_secret": api_secret,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        }
+        url = "https://api.upstox.com/v2/login/authorization/token"
+        headers = {"accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
+        if http_client is not None:
+            resp = http_client.post(url, data=form, headers=headers, timeout=10.0)
+        else:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(url, data=form, headers=headers)
+        payload = resp.json() if resp.content else {}
+        if resp.status_code == 200 and payload.get("access_token"):
+            return {
+                "ok": True,
+                "access_token": payload["access_token"],
+                "client_id": str(payload.get("user_id") or app_creds.get("client_id") or "").strip(),
+                "trader_name": payload.get("user_name") or "",
+                "email": payload.get("email") or "",
+            }
+        return {"ok": False, "message": payload.get("message") or f"Upstox token exchange failed (HTTP {resp.status_code})."}
+
+    if b == "FYERS":
+        auth_code = (params.get("auth_code") or params.get("code") or "").strip()
+        if not auth_code:
+            return {"ok": False, "message": "Fyers did not return an auth_code."}
+        app_hash = hashlib.sha256(f"{api_key}:{api_secret}".encode("utf-8")).hexdigest()
+        url = "https://api-t1.fyers.in/api/v3/validate-authcode"
+        body = {"grant_type": "authorization_code", "appIdHash": app_hash, "code": auth_code}
+        if http_client is not None:
+            resp = http_client.post(url, json=body, timeout=10.0)
+        else:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(url, json=body)
+        payload = resp.json() if resp.content else {}
+        if resp.status_code == 200 and payload.get("access_token"):
+            return {
+                "ok": True,
+                "access_token": payload["access_token"],
+                "client_id": str(payload.get("fy_id") or app_creds.get("client_id") or "").strip(),
+            }
+        return {"ok": False, "message": payload.get("message") or f"Fyers token exchange failed (HTTP {resp.status_code})."}
+
+    if b == "ANGEL_ONE":
+        auth_token = (params.get("auth_token") or params.get("access_token") or "").strip()
+        if not auth_token:
+            return {"ok": False, "message": "Angel One did not return an auth_token."}
+        return {
+            "ok": True,
+            "access_token": auth_token,
+            "client_id": str(params.get("client_code") or app_creds.get("client_id") or "").strip(),
+        }
+
+    if b == "DHAN":
+        token_id = (params.get("tokenId") or "").strip()
+        if not token_id:
+            return {"ok": False, "message": "Dhan did not return a consent tokenId."}
+        from urllib.parse import quote
+
+        url = f"https://auth.dhan.co/app/consumeApp-consent?tokenId={quote(token_id)}"
+        headers = {"app_id": api_key, "app_secret": api_secret}
+        if http_client is not None:
+            resp = http_client.get(url, headers=headers, timeout=10.0)
+        else:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(url, headers=headers)
+        payload = resp.json() if resp.content else {}
+        if resp.status_code == 200 and payload.get("accessToken"):
+            return {
+                "ok": True,
+                "access_token": payload["accessToken"],
+                "client_id": str(payload.get("dhanClientId") or app_creds.get("client_id") or "").strip(),
+                "trader_name": payload.get("dhanClientName") or "",
+            }
+        return {"ok": False, "message": payload.get("errorMessage") or payload.get("message") or f"Dhan consent exchange failed (HTTP {resp.status_code})."}
+
+    return {"ok": False, "message": f"Unsupported OAuth callback for {b}."}

@@ -1,5 +1,6 @@
 from datetime import timedelta
 import hashlib
+import hmac
 import logging
 import re
 import secrets
@@ -9,12 +10,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.market_hours import now_ist, to_ist
 from app.core.rate_limit import auth_rate_limit, limiter
 from app.core.security import create_access_token, hash_password, sanitize_text, verify_password
 from app.engines.strategy_engine import EDUCATIONAL_TEMPLATES
-from app.models.analytics import Alert, AuditLog, BrokerConnection
+from app.models.analytics import Alert, AuditLog, BrokerOAuthHandoff, BrokerConnection
 from app.models.market import Watchlist, WatchlistItem
 from app.models.strategy import Strategy, StrategyCondition, StrategyVersion
 from app.models.trading import PaperAccount, RiskConfig
@@ -294,3 +296,99 @@ def complete_onboarding(current_user: User = Depends(get_current_user), db: Sess
     current_user.onboarding_completed = True
     db.commit()
     return {"onboarding_completed": True}
+
+
+@router.get("/setup-status")
+def setup_status(db: Session = Depends(get_db)):
+    has_admin = db.query(User).filter(User.role == "ADMIN").first() is not None
+    return {"has_admin": has_admin}
+
+
+class BrokerHandoffReq(BaseModel):
+    code: str = Field(min_length=16)
+
+
+@router.post("/broker-handoff")
+def complete_broker_oauth_handoff(req: BrokerHandoffReq, request: Request, db: Session = Depends(get_db)):
+    """Exchanges a single-use OAuth handoff code from official broker login for a TradePulse session."""
+    code_hash = hashlib.sha256(req.code.strip().encode("utf-8")).hexdigest()
+    handoff = db.query(BrokerOAuthHandoff).filter(BrokerOAuthHandoff.code_hash == code_hash).first()
+    if not handoff or handoff.used:
+        raise HTTPException(status_code=400, detail="Invalid or already used broker login handoff code.")
+    if to_ist(handoff.expires_at) < now_ist():
+        raise HTTPException(status_code=400, detail="Broker login session timed out. Please try signing in again.")
+
+    user = db.query(User).filter(User.id == handoff.user_id, User.is_active == True).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User account inactive or unavailable.")
+
+    handoff.used = True
+    user.last_login_at = now_ist()
+    pref = db.query(UserPreference).filter(UserPreference.user_id == user.id).first()
+    if pref and pref.trading_mode == "LIVE":
+        pref.trading_mode = "PAPER"
+    db.add(AuditLog(
+        user_id=user.id,
+        action="BROKER_OAUTH_SESSION_LOGIN",
+        resource=handoff.broker_name,
+        ip_address=request.client.host if request.client else "127.0.0.1",
+    ))
+    db.commit()
+    token = create_access_token(str(user.id), {"username": user.username, "tv": user.token_version})
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "broker_name": handoff.broker_name,
+        "user": _user_payload(user, db),
+    }
+
+
+class AdminBootstrapReq(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    email: str = Field(min_length=5, max_length=160)
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(default="Platform Administrator", max_length=120)
+    bootstrap_secret: str = Field(min_length=8)
+
+
+@router.post("/admin-bootstrap", status_code=status.HTTP_201_CREATED)
+def bootstrap_first_admin(req: AdminBootstrapReq, request: Request, db: Session = Depends(get_db)):
+    """Creates the first Administrator user strictly when no ADMIN exists and server bootstrap secret matches."""
+    cfg = get_settings()
+    expected = (cfg.ADMIN_BOOTSTRAP_SECRET or cfg.CRON_SECRET or "").strip()
+    if not expected or not hmac.compare_digest(req.bootstrap_secret.strip(), expected):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or unconfigured administrator bootstrap key.")
+
+    existing_admin = db.query(User).filter(User.role == "ADMIN").first()
+    if existing_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="An administrator account already exists.")
+
+    _validate_password_strength(req.password)
+    uname = sanitize_text(req.username).lower()
+    email = sanitize_text(req.email).lower()
+    if db.query(User).filter((User.username == uname) | (User.email == email)).first():
+        raise HTTPException(status_code=400, detail="Username or email already in use.")
+
+    user = User(
+        username=uname,
+        email=email,
+        full_name=sanitize_text(req.full_name) or "Platform Administrator",
+        password_hash=hash_password(req.password),
+        role="ADMIN",
+        is_active=True,
+        is_demo=False,
+        onboarding_completed=True,
+    )
+    db.add(user)
+    db.flush()
+    _provision_user_workspace(db, user, is_demo=False)
+    db.add(AuditLog(
+        user_id=user.id,
+        action="ADMIN_BOOTSTRAPPED",
+        resource="admin",
+        ip_address=request.client.host if request.client else "127.0.0.1",
+    ))
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(str(user.id), {"username": user.username, "tv": user.token_version})
+    return {"access_token": token, "token_type": "bearer", "user": _user_payload(user, db)}

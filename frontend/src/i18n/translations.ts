@@ -35,8 +35,9 @@ export const TRANSLATIONS: Record<'en' | 'te', Record<string, string>> = {
     nav_journal: 'Trading Journal',
     nav_analytics: 'Reports & Analytics',
     nav_alerts: 'Alerts',
-    nav_brokers: 'Broker Connections',
+    nav_brokers: 'Trading Accounts',
     nav_settings: 'Settings',
+    nav_admin_setup: 'Admin & Developer Setup',
   },
   te: {
     appName: 'ట్రేడ్‌పల్స్ ప్రో (TradePulse Pro)',
@@ -72,8 +73,9 @@ export const TRANSLATIONS: Record<'en' | 'te', Record<string, string>> = {
     nav_journal: 'ట్రేడింగ్ జర్నల్',
     nav_analytics: 'నివేదికలు & విశ్లేషణ',
     nav_alerts: 'హెచ్చరికలు',
-    nav_brokers: 'బ్రోకర్ కనెక్షన్లు',
+    nav_brokers: 'బ్రోకర్ ఖాతాలు',
     nav_settings: 'సెట్టింగ్‌లు',
+    nav_admin_setup: 'అడ్మిన్ & డెవలపర్ సెటప్',
   },
 };
 

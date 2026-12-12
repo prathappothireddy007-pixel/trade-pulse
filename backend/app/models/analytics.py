@@ -135,3 +135,58 @@ class SystemEvent(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BrokerAppConfig(Base):
+    """One-time Administrator registration and readiness state for each supported broker API."""
+
+    __tablename__ = "broker_app_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    broker_name: Mapped[str] = mapped_column(String(48), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    encrypted_app_credentials: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    api_key_masked: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    redirect_uri: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    sandbox_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    static_ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    static_ip_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    algo_id: Mapped[str] = mapped_column(String(64), nullable=False, default="99999")
+    sebi_compliance_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    docs_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    credentials_validated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auth_flow_configured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    safe_test_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_enabled_for_traders: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    readiness_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_CONFIGURED")
+    readiness_report_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    configured_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_tested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class PlatformSetting(Base):
+    """Administrator-managed market data and platform runtime settings."""
+
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    value_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    updated_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class BrokerOAuthHandoff(Base):
+    """Single-use short-lived token used to hand off a verified broker OAuth login to the dashboard."""
+
+    __tablename__ = "broker_oauth_handoffs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    broker_name: Mapped[str] = mapped_column(String(48), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

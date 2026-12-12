@@ -16,7 +16,21 @@ export type NavPageId =
   | 'analytics'
   | 'alerts'
   | 'brokers'
-  | 'settings';
+  | 'settings'
+  | 'admin_setup';
+
+export interface BrokerCatalogItem {
+  broker_name: string;
+  display_name: string;
+  trader_auth_label: string;
+  trader_auth_description: string;
+  oauth_supported: boolean;
+  supports_sandbox: boolean;
+  is_ready_for_traders: boolean;
+  readiness_status: string;
+  status_summary: string;
+  docs_url: string;
+}
 
 export type TradingMode = 'OBSERVATION' | 'SIGNAL' | 'PAPER' | 'MANUAL_LIVE' | 'AUTO_LIVE' | 'LIVE';
 

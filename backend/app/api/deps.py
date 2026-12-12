@@ -26,6 +26,15 @@ def get_current_user(
     return user
 
 
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    if (current_user.role or "TRADER").upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required. Contact your TradePulse administrator.",
+        )
+    return current_user
+
+
 def get_user_mode(db: Session, user_id: int) -> str:
     pref = db.query(UserPreference).filter(UserPreference.user_id == user_id).first()
     return pref.trading_mode if pref else "PAPER"
