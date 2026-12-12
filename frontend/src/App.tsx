@@ -27,7 +27,6 @@ import { EmergencyBar } from './components/layout/EmergencyBar';
 import { OnboardingModal } from './components/common/OnboardingModal';
 import { AssistantDrawer } from './components/common/AssistantDrawer';
 import { OrderTicketModal } from './components/trading/OrderTicketModal';
-import { PreLiveModal } from './components/trading/PreLiveModal';
 import { Button, ErrorBoundary, Input, ToastProvider } from './components/ui';
 
 import { OverviewDashboard } from './pages/OverviewDashboard';
@@ -791,7 +790,6 @@ export const App: React.FC = () => {
           <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
           <AssistantDrawer />
           <OrderTicketModal />
-          <PreLiveModal />
           <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
         </div>
       )}

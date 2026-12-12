@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_user_mode
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.market_hours import to_ist
 from app.core.redis_bus import bus
@@ -102,6 +103,7 @@ def system_health(db: Session = Depends(get_db)):
         "order_engine": "HEALTHY",
         "notification_service": "HEALTHY",
         "broker_connection": "SIMULATED_PAPER_ACTIVE",
+        "allow_live_trading": bool(get_settings().ALLOW_LIVE_TRADING),
         "message_bus": bus.backend_name,
         "worker": worker,
     }

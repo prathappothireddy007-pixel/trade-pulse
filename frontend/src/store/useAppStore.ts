@@ -60,7 +60,6 @@ interface AppState {
     price?: number;
     optionMeta?: Record<string, any> | null;
   };
-  preliveModalTarget: TradingMode | null;
 
   setActivePage: (page: NavPageId) => void;
   setSelectedSymbol: (symbol: string) => void;
@@ -75,8 +74,6 @@ interface AppState {
   setNotificationsOpen: (open: boolean) => void;
   openOrderTicket: (opts?: { symbol?: string; side?: 'BUY' | 'SELL'; intent?: string; price?: number; optionMeta?: Record<string, any> | null }) => void;
   closeOrderTicket: () => void;
-  openPreliveModal: (mode: TradingMode) => void;
-  closePreliveModal: () => void;
 
   bootstrapSession: () => Promise<void>;
   demoLogin: () => Promise<void>;
@@ -119,7 +116,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastUpdatedAt: null,
   lastFilledPositionId: null,
   orderTicket: { open: false },
-  preliveModalTarget: null,
 
   setActivePage: (page) => set({ activePage: page, mobileMenuOpen: false }),
   setSelectedSymbol: (symbol) => set({ selectedSymbol: symbol }),
@@ -136,8 +132,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     }),
   closeOrderTicket: () => set({ orderTicket: { open: false } }),
-  openPreliveModal: (mode) => set({ preliveModalTarget: mode }),
-  closePreliveModal: () => set({ preliveModalTarget: null }),
   setTheme: (theme) => {
     localStorage.setItem('tp_theme', theme);
     applyThemeToDocument(theme);

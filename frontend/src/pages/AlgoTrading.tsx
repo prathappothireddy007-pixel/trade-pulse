@@ -17,7 +17,7 @@ import {
 } from '../components/ui';
 
 export const AlgoTrading: React.FC = () => {
-  const { user, refreshCoreData, portfolioSummary, recentOrders, riskConfig, openPreliveModal, systemHealth } = useAppStore();
+  const { user, refreshCoreData, portfolioSummary, recentOrders, riskConfig, changeTradingMode, systemHealth } = useAppStore();
   const [strategies, setStrategies] = useState<StrategyItem[]>([]);
   const [signals, setSignals] = useState<any[]>([]);
   const [worker, setWorker] = useState<any>(null);
@@ -151,9 +151,21 @@ export const AlgoTrading: React.FC = () => {
         }
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="danger" onClick={() => openPreliveModal('AUTO_LIVE')}>
-              Activate Auto Live
-            </Button>
+            {systemHealth?.allow_live_trading && (
+              <Button
+                variant="danger"
+                onClick={async () => {
+                  try {
+                    await changeTradingMode('AUTO_LIVE', true);
+                    toast.success('Automated Live Trading activated.');
+                  } catch (err: any) {
+                    toast.error(err.message || 'Cannot activate Automated Live Trading.');
+                  }
+                }}
+              >
+                Activate Auto Live
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={async () => {

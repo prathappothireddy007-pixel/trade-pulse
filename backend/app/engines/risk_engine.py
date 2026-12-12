@@ -126,9 +126,9 @@ class RiskEngine:
         checks = [
             {
                 "key": "server_live_flag",
-                "label": "Server Live Execution Switch (ALLOW_LIVE_TRADING=true)",
+                "label": "Live Execution Availability",
                 "passed": bool(settings.ALLOW_LIVE_TRADING),
-                "detail": "Enabled on server." if settings.ALLOW_LIVE_TRADING else "Blocked by server configuration ALLOW_LIVE_TRADING=false.",
+                "detail": "Live order execution is enabled." if settings.ALLOW_LIVE_TRADING else "Live trading is currently paused on this server; Paper Trading remains active.",
                 "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
             },
             {
@@ -246,7 +246,7 @@ class RiskEngine:
 
         if live:
             if not settings.ALLOW_LIVE_TRADING:
-                failed.append("LIVE trading is disabled in server configuration (ALLOW_LIVE_TRADING=false).")
+                failed.append("Live trading is currently paused on this server. Paper Trading remains available.")
             if not is_closing and not cfg.is_configured_for_live:
                 failed.append("Risk limits must be explicitly confirmed before enabling live trading.")
             if not is_closing and not cfg.live_reconciliation_ok:

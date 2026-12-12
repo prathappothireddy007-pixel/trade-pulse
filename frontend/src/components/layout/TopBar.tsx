@@ -40,7 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
     setMobileMenuOpen,
     setAssistantOpen,
     changeTradingMode,
-    openPreliveModal,
+    systemHealth,
     brokerConnections,
     refreshCoreData,
     logout,
@@ -81,6 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
 
   const t = TRANSLATIONS[language];
   const mode = user?.trading_mode || 'PAPER';
+  const allowLive = Boolean(systemHealth?.allow_live_trading);
   const isLiveMode = mode === 'MANUAL_LIVE' || mode === 'AUTO_LIVE' || mode === 'LIVE';
   const activeLiveBroker = brokerConnections.find(
     (b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED'
@@ -94,12 +95,13 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
     .join('') || 'TP';
 
   const handleModeSelect = async (newMode: TradingMode) => {
-    if (newMode === 'MANUAL_LIVE' || newMode === 'AUTO_LIVE' || newMode === 'LIVE') {
-      openPreliveModal(newMode);
+    const targetLive = newMode === 'MANUAL_LIVE' || newMode === 'AUTO_LIVE' || newMode === 'LIVE';
+    if (targetLive && !allowLive) {
+      toast.info('Live trading is currently paused on this server. Continuing in Paper Trading mode.');
       return;
     }
     try {
-      await changeTradingMode(newMode, false);
+      await changeTradingMode(newMode, targetLive);
       toast.info(`Switched to ${newMode.replace('_', ' ')} mode`);
     } catch (err: any) {
       toast.error(err.message || 'Cannot switch trading mode.');
@@ -206,8 +208,12 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
           >
             <option value="OBSERVATION" className="bg-terminal-surface text-terminal-fg">Observation</option>
             <option value="PAPER" className="bg-terminal-surface text-terminal-fg">Paper Trading</option>
-            <option value="MANUAL_LIVE" className="bg-terminal-surface text-terminal-fg">Manual Live</option>
-            <option value="AUTO_LIVE" className="bg-terminal-surface text-terminal-fg">Auto Live</option>
+            {(allowLive || isLiveMode) && (
+              <>
+                <option value="MANUAL_LIVE" className="bg-terminal-surface text-terminal-fg">Manual Live</option>
+                <option value="AUTO_LIVE" className="bg-terminal-surface text-terminal-fg">Auto Live</option>
+              </>
+            )}
           </select>
 
           <button
