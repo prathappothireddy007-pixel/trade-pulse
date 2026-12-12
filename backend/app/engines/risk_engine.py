@@ -184,7 +184,7 @@ class RiskEngine:
                 "key": "risk_configured",
                 "label": "Live Risk Limits Explicitly Confirmed",
                 "passed": bool(cfg.is_configured_for_live),
-                "detail": f"Max daily loss ₹{float(cfg.max_daily_loss):,.0f}, max exposure ₹{float(cfg.max_capital_exposure):,.0f}." if cfg.is_configured_for_live else "Confirm 'Authorize Risk Limits for Live Trading' on Risk Management.",
+                "detail": f"Max daily loss ₹{float(cfg.max_daily_loss):,.0f}, max exposure ₹{float(cfg.max_capital_exposure):,.0f}." if cfg.is_configured_for_live else "Check 'Confirm Risk Limits Reviewed for Live Mode' and click Save Risk Rules.",
                 "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
             },
             {

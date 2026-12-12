@@ -63,20 +63,37 @@ export const RiskManagement: React.FC = () => {
             <Card
               title="Live Trading Safety Gate Checklist"
               actions={
-                <Badge variant={readiness.ready_for_live ? 'bull' : 'warn'}>
-                  {readiness.ready_for_live ? 'READY FOR LIVE' : 'LIVE BLOCKED (SAFE)'}
-                </Badge>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={readiness.ready_for_live ? 'bull' : 'warn'}>
+                    {readiness.ready_for_live ? 'MANUAL LIVE READY' : 'MANUAL LIVE LOCKED'}
+                  </Badge>
+                  <Badge variant={readiness.eligible_auto_live ? 'bull' : 'neutral'}>
+                    {readiness.eligible_auto_live ? 'AUTO LIVE READY' : 'AUTO LIVE LOCKED'}
+                  </Badge>
+                </div>
               }
             >
               <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
                 {readiness.checks.map((ch: any, i: number) => (
-                  <div key={i} className="flex items-center gap-2 p-2.5 rounded-xl bg-terminal-bg border border-terminal-border">
+                  <div key={i} className="flex items-start gap-2.5 p-2.5 rounded-xl bg-terminal-bg border border-terminal-border">
                     {ch.passed ? (
-                      <CheckCircle2 className="w-4 h-4 text-bull shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-bull shrink-0 mt-0.5" />
                     ) : (
-                      <XCircle className="w-4 h-4 text-bear shrink-0" />
+                      <XCircle className="w-4 h-4 text-bear shrink-0 mt-0.5" />
                     )}
-                    <span className="text-terminal-fg">{ch.label}</span>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-terminal-fg">{ch.label}</span>
+                        {Array.isArray(ch.required_for) && !ch.required_for.includes('MANUAL_LIVE') && (
+                          <span className="px-1.5 py-0.2 rounded bg-terminal-card text-[10px] text-terminal-muted">Auto Live only</span>
+                        )}
+                      </div>
+                      {ch.detail && (
+                        <div className={ch.passed ? 'text-2xs text-terminal-muted' : 'text-2xs text-warn'}>
+                          {ch.detail}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
