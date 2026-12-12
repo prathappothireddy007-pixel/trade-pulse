@@ -79,8 +79,9 @@ interface AppState {
   bootstrapSession: () => Promise<void>;
   demoLogin: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
-  register: (username: string, email: string, full_name: string, password: string) => Promise<void>;
+  register: (email: string, full_name: string, password: string, username?: string) => Promise<void>;
   completeBrokerHandoff: (code: string) => Promise<void>;
+  updateUserLocal: (partial: Partial<UserInfo>) => void;
   logout: () => void;
   refreshCoreData: () => Promise<void>;
   updateQuotesBatch: (batch: QuoteItem[]) => void;
@@ -220,15 +221,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().refreshCoreData();
   },
 
-  register: async (username, email, full_name, password) => {
+  register: async (email, full_name, password, username) => {
     const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ username, email, full_name, password }),
+      body: JSON.stringify({ username: username || undefined, email, full_name, password }),
     });
     setAuthToken(res.access_token);
     set({ user: res.user, isAuthenticated: true, authLoading: false });
     await get().refreshCoreData();
   },
+
+  updateUserLocal: (partial) =>
+    set((s) => ({
+      user: s.user ? { ...s.user, ...partial } : s.user,
+    })),
 
   completeBrokerHandoff: async (code) => {
     const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/broker-handoff', {

@@ -99,13 +99,19 @@ TradePulse Pro ships in **Paper Trading Mode** with a built-in `SimulatedBrokerA
 - Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`).
 - Risk Engine gate cannot be bypassed by any strategy.
 
-### Configuring Secrets on Vercel
+### Configuring Secrets & Consumer Auth on Vercel
 1. Generate strong secrets locally:
    - `python -c "import secrets;print(secrets.token_urlsafe(64))"`
    - `python -c "import secrets;print(secrets.token_urlsafe(48))"`
 2. Open Vercel Dashboard → **Project Settings → Environment Variables**.
 3. Add `JWT_SECRET_KEY`, `ENCRYPTION_KEY`, and `CRON_SECRET` for both **Production** and **Preview** environments.
-4. Trigger a **redeploy** so the serverless functions pick up the new secrets.
+4. **(Optional) Enable Continue with Google:**
+   - Create an OAuth 2.0 Web Client in Google Cloud Console (`APIs & Services → Credentials`).
+   - Add the authorized redirect URI: `https://<your-domain>/api/auth/google/callback` (and `http://127.0.0.1:8000/api/auth/google/callback` for local dev).
+   - Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in Vercel Environment Variables.
+5. **(Optional) Enable Real Transactional Emails (Verification & Password Reset):**
+   - Configure `SMTP_HOST`, `SMTP_PORT` (`587`), `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM`. When unset, `/api/auth/providers` reports `smtp_configured: false` and password/email tokens fall back cleanly to server logs without crashing.
+6. Trigger a **redeploy** so the serverless functions pick up the new secrets.
 
 ---
 

@@ -19,42 +19,19 @@ export type NavPageId =
   | 'settings'
   | 'admin_setup';
 
-export interface BrokerConnectionMethod {
-  mode: 'PLATFORM_OAUTH' | 'INDIVIDUAL' | string;
-  label: string;
-  available_now: boolean;
-  reason: string;
-}
-
 export interface BrokerCatalogItem {
   broker_name: string;
   display_name: string;
-  technical_name?: string;
   status: string;
   status_label: string;
   status_summary: string;
-  trader_auth_label: string;
-  trader_auth_description: string;
+  short_description: string;
   oauth_supported: boolean;
-  supports_sandbox: boolean;
-  multi_user_supported: boolean;
-  multi_user_mode: string;
-  developer_demat_required: boolean;
-  individual_setup_supported: boolean;
-  can_platform_oauth: boolean;
-  is_ready_for_traders: boolean;
+  can_connect: boolean;
+  is_connected: boolean;
+  reconnect_required: boolean;
   user_connection_id?: number | null;
-  user_has_individual_app?: boolean;
   capabilities: string[];
-  connection_methods: BrokerConnectionMethod[];
-  individual_fields: string[];
-  individual_setup_steps: string[];
-  callback_url: string;
-  developer_portal_url: string;
-  docs_url: string;
-  partner_approval_notes: string;
-  api_cost_summary: string;
-  sebi_notes: string;
 }
 
 export type TradingMode = 'OBSERVATION' | 'SIGNAL' | 'PAPER' | 'MANUAL_LIVE' | 'AUTO_LIVE' | 'LIVE';
@@ -66,6 +43,9 @@ export interface UserInfo {
   full_name: string;
   role: string;
   is_demo?: boolean;
+  email_verified?: boolean;
+  auth_provider?: string;
+  preferred_broker?: string | null;
   onboarding_completed: boolean;
   trading_mode: TradingMode;
   theme: 'dark' | 'light';

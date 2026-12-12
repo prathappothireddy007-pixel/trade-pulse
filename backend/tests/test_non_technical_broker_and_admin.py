@@ -57,7 +57,8 @@ def test_admin_endpoints_reject_trader_and_public_catalog_hides_secrets(db_sessi
     assert len(data["brokers"]) >= 5
     for b in data["brokers"]:
         assert "api_key" not in b and "api_secret" not in b and "redirect_uri" not in b
-        assert "trader_auth_label" in b and "is_ready_for_traders" in b
+        assert "individual_fields" not in b and "callback_url" not in b
+        assert "status" in b and "status_label" in b and "can_connect" in b
 
 
 def test_admin_bootstrap_and_one_time_wizard_with_safe_non_financial_test(db_session):
@@ -189,7 +190,8 @@ def test_admin_bootstrap_and_one_time_wizard_with_safe_non_financial_test(db_ses
     # Public catalog now shows Zerodha ready for non-technical login
     cat = client.get("/api/brokers/catalog").json()
     kite_entry = next(b for b in cat["brokers"] if b["broker_name"] == "ZERODHA_KITE")
-    assert kite_entry["is_ready_for_traders"] is True
+    assert kite_entry["status"] == "READY_TO_CONNECT"
+    assert kite_entry["can_connect"] is True
 
     # Step 5: Trader clicks "Connect Trading Account" on login screen -> official OAuth redirect -> handoff login
     start_res = client.post(

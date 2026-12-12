@@ -119,13 +119,14 @@ def test_multiuser_isolation_individual_setup_sync_and_csrf_expiry(db_session):
     uid_a, hdr_a = _register_trader(client, "multi_trader_a")
     uid_b, hdr_b = _register_trader(client, "multi_trader_b")
 
-    # Public catalog uses consumer names & honest connection methods (never requires owner Demat)
+    # Public consumer catalog uses friendly names & hides developer credential fields
     cat = client.get("/api/brokers/catalog", headers=hdr_a).json()["brokers"]
     names = {b["display_name"] for b in cat}
     assert {"Zerodha", "Angel One", "Dhan", "Upstox", "Fyers", "Groww"}.issubset(names)
+    for b in cat:
+        assert "individual_fields" not in b and "callback_url" not in b
     groww_card = next(b for b in cat if b["broker_name"] == "GROWW")
-    assert groww_card["status"] == "INDIVIDUAL_SETUP_REQUIRED"
-    assert groww_card["multi_user_supported"] is False
+    assert groww_card["status"] == "COMING_SOON"
 
     # User A saves their OWN isolated Zerodha Individual Personal App -> receives OFFICIAL_OAUTH_REDIRECT
     res_ind = client.post(
@@ -265,7 +266,7 @@ def test_multiuser_isolation_individual_setup_sync_and_csrf_expiry(db_session):
     cat_after_exp = client.get("/api/brokers/catalog", headers=hdr_a).json()["brokers"]
     z_card = next(b for b in cat_after_exp if b["broker_name"] == "ZERODHA_KITE")
     assert z_card["status"] == "RECONNECT_REQUIRED"
-    assert z_card["status_label"] == "Reconnect Required"
+    assert z_card["status_label"] == "Please Reconnect"
 
     # Disconnect / revoke clears credentials, snapshots, and synced live holdings cleanly
     rev = client.post(f"/api/brokers/{conn_a_id}/revoke", headers=hdr_a)

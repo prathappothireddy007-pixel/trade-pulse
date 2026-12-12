@@ -36,6 +36,14 @@ def setup_test_db():
             pass
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    from app.core.rate_limit import limiter
+    if hasattr(limiter, "_storage") and hasattr(limiter._storage, "reset"):
+        limiter._storage.reset()
+    yield
+
+
 @pytest.fixture()
 def db_session():
     db = SessionLocal()

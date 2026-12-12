@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: str = ""
     ADMIN_BOOTSTRAP_SECRET: str = ""
 
+    # Native Consumer Authentication (Google OAuth2 & Optional SMTP Email Verification)
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+
     # CORS (includes Capacitor Android/iOS native WebView origins)
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,https://localhost,http://localhost,capacitor://localhost"
 

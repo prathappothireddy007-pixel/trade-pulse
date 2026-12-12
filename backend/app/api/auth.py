@@ -4,30 +4,52 @@ import hmac
 import logging
 import re
 import secrets
+from typing import Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.mailer import send_transactional_email
 from app.core.market_hours import now_ist, to_ist
 from app.core.rate_limit import auth_rate_limit, limiter
-from app.core.security import create_access_token, hash_password, sanitize_text, verify_password
+from app.core.security import create_access_token, decode_access_token, hash_password, sanitize_text, verify_password
+from app.engines.broker_adapter import generate_pkce_pair
 from app.engines.strategy_engine import EDUCATIONAL_TEMPLATES
 from app.models.analytics import Alert, AuditLog, BrokerOAuthHandoff, BrokerConnection
 from app.models.market import Watchlist, WatchlistItem
 from app.models.strategy import Strategy, StrategyCondition, StrategyVersion
 from app.models.trading import PaperAccount, RiskConfig
-from app.models.user import PasswordResetToken, User, UserPreference
+from app.models.user import EmailVerificationToken, PasswordResetToken, User, UserPreference
 
 logger = logging.getLogger("tradepulse.auth")
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
+def _backend_base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _safe_frontend_origin(request: Request, candidate: Optional[str] = None) -> str:
+    cfg = get_settings()
+    origin = (candidate or request.headers.get("origin") or "").strip().rstrip("/")
+    allowed = set(cfg.cors_origin_list)
+    base = _backend_base_url(request)
+    if origin and (origin in allowed or origin == base):
+        return origin
+    return base
+
+
 class RegisterReq(BaseModel):
-    username: str = Field(min_length=3, max_length=64)
+    username: Optional[str] = Field(default=None, max_length=64)
     email: str = Field(min_length=5, max_length=160)
     full_name: str = Field(default="Trader", max_length=120)
     password: str = Field(min_length=8, max_length=128)
@@ -146,21 +168,64 @@ def _user_payload(user: User, db: Session) -> dict:
         "full_name": user.full_name,
         "role": user.role,
         "is_demo": user.is_demo,
+        "email_verified": bool(user.email_verified),
+        "auth_provider": user.auth_provider or "password",
         "onboarding_completed": user.onboarding_completed,
         "trading_mode": pref.trading_mode if pref else "PAPER",
+        "preferred_broker": pref.preferred_broker if pref else None,
         "theme": pref.theme if pref else "dark",
         "language": pref.language if pref else "en",
+    }
+
+
+def _issue_email_verification(db: Session, user: User, base_url: str = "") -> str:
+    raw_token = secrets.token_urlsafe(32)
+    db.add(EmailVerificationToken(
+        user_id=user.id,
+        token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        expires_at=now_ist() + timedelta(hours=24),
+        used=False,
+    ))
+    verify_link = f"{base_url}/?verify_email={raw_token}" if base_url else f"/?verify_email={raw_token}"
+    delivery = send_transactional_email(
+        to_email=user.email,
+        subject="Verify your TradePulse Pro email address",
+        body_text=f"Hello {user.full_name},\n\nClick the link below to verify your email address on TradePulse Pro:\n{verify_link}\n\nThis link expires in 24 hours.",
+    )
+    if delivery == "not_configured":
+        logger.info("Email verification link generated for %s: %s", user.email, verify_link)
+    return delivery
+
+
+@router.get("/providers")
+def auth_providers():
+    cfg = get_settings()
+    return {
+        "google_enabled": bool(cfg.GOOGLE_CLIENT_ID and cfg.GOOGLE_CLIENT_SECRET),
+        "email_password_enabled": True,
+        "smtp_configured": bool(cfg.SMTP_HOST and cfg.SMTP_FROM),
     }
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit(auth_rate_limit)
 def register(request: Request, req: RegisterReq, db: Session = Depends(get_db)):
-    uname = sanitize_text(req.username).lower()
     email = sanitize_text(req.email).lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if req.username and req.username.strip():
+        uname = sanitize_text(req.username).lower()
+        if len(uname) < 3:
+            raise HTTPException(status_code=400, detail="Username must be at least 3 characters.")
+    else:
+        base_local = re.sub(r"[^a-z0-9_]", "", email.split("@")[0].lower()) or "trader"
+        uname = base_local[:48]
+        if db.query(User).filter(User.username == uname).first():
+            uname = f"{uname[:40]}_{secrets.token_hex(3)}"
+
     _validate_password_strength(req.password)
     if db.query(User).filter((User.username == uname) | (User.email == email)).first():
-        raise HTTPException(status_code=400, detail="Username or email is already registered.")
+        raise HTTPException(status_code=400, detail="An account with this email or username already exists.")
     user = User(
         username=uname,
         email=email,
@@ -169,23 +234,27 @@ def register(request: Request, req: RegisterReq, db: Session = Depends(get_db)):
         role="TRADER",
         is_active=True,
         is_demo=False,
+        email_verified=False,
+        auth_provider="password",
     )
     db.add(user)
     db.flush()
     _provision_user_workspace(db, user, is_demo=False)
+    delivery = _issue_email_verification(db, user, base_url=_backend_base_url(request))
     db.add(AuditLog(user_id=user.id, action="USER_REGISTERED", resource="auth", ip_address=request.client.host if request.client else "127.0.0.1"))
     db.commit()
     db.refresh(user)
     token = create_access_token(str(user.id), {"username": user.username, "tv": user.token_version})
-    return {"access_token": token, "token_type": "bearer", "user": _user_payload(user, db)}
+    return {"access_token": token, "token_type": "bearer", "verification_delivery": delivery, "user": _user_payload(user, db)}
 
 
 @router.post("/login")
 @limiter.limit(auth_rate_limit)
 def login(request: Request, req: LoginReq, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.username == req.username.strip().lower()).first()
+    ident = req.username.strip().lower()
+    user = db.query(User).filter((User.username == ident) | (User.email == ident)).first()
     if not user or not verify_password(req.password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email/username or password.")
     user.last_login_at = now_ist()
     pref = db.query(UserPreference).filter(UserPreference.user_id == user.id).first()
     if pref and pref.trading_mode == "LIVE":
@@ -247,7 +316,7 @@ def change_password(
 
 
 @router.post("/forgot-password")
-def forgot_password(req: ForgotPasswordReq, db: Session = Depends(get_db)):
+def forgot_password(req: ForgotPasswordReq, request: Request, db: Session = Depends(get_db)):
     email = sanitize_text(req.email).lower()
     user = db.query(User).filter(User.email == email, User.is_demo == False).first()
     if user:
@@ -260,8 +329,15 @@ def forgot_password(req: ForgotPasswordReq, db: Session = Depends(get_db)):
             used=False,
         ))
         db.commit()
-        logger.info("Password reset link generated for %s: /reset-password?token=%s", email, raw_token)
-    return {"message": "If an account matches that email, a password reset link has been generated."}
+        reset_link = f"{_backend_base_url(request)}/?reset_token={raw_token}"
+        delivery = send_transactional_email(
+            to_email=email,
+            subject="TradePulse Pro Password Reset",
+            body_text=f"Hello {user.full_name},\n\nReset your TradePulse Pro password using the link below (valid for 30 minutes):\n{reset_link}\n\nReset code: {raw_token}",
+        )
+        if delivery == "not_configured":
+            logger.info("Password reset link generated for %s: %s", email, reset_link)
+    return {"message": "If an account matches that email, password reset instructions have been sent."}
 
 
 @router.post("/reset-password")
@@ -286,14 +362,262 @@ def reset_password(req: ResetPasswordReq, db: Session = Depends(get_db)):
     return {"message": "Password has been reset. Please log in with your new password."}
 
 
+class VerifyEmailReq(BaseModel):
+    token: str = Field(min_length=16)
+
+
+@router.post("/send-verification")
+def send_verification(request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if current_user.is_demo:
+        raise HTTPException(status_code=400, detail="Demo sessions do not require email verification.")
+    if current_user.email_verified:
+        return {"message": "Your email address is already verified.", "email_verified": True}
+    delivery = _issue_email_verification(db, current_user, base_url=_backend_base_url(request))
+    db.commit()
+    return {
+        "message": "Verification email sent." if delivery == "smtp" else "Verification request recorded (email service awaits SMTP setup in Admin Console).",
+        "delivery": delivery,
+    }
+
+
+@router.post("/verify-email")
+def verify_email(req: VerifyEmailReq, db: Session = Depends(get_db)):
+    token_hash = hashlib.sha256(req.token.strip().encode("utf-8")).hexdigest()
+    row = db.query(EmailVerificationToken).filter(EmailVerificationToken.token_hash == token_hash).first()
+    if not row or row.used:
+        raise HTTPException(status_code=400, detail="Invalid or already used verification link.")
+    if to_ist(row.expires_at) < now_ist():
+        raise HTTPException(status_code=400, detail="Verification link has expired. Please request a new one.")
+    user = db.query(User).filter(User.id == row.user_id).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="Account not found.")
+    user.email_verified = True
+    row.used = True
+    db.add(AuditLog(user_id=user.id, action="EMAIL_VERIFIED", resource="auth"))
+    db.commit()
+    return {"message": "Email verified cleanly.", "email_verified": True}
+
+
+class ProfileUpdateReq(BaseModel):
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    preferred_broker: Optional[str] = Field(default=None, max_length=48)
+
+
+@router.patch("/profile")
+def update_profile(req: ProfileUpdateReq, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if req.full_name is not None and req.full_name.strip():
+        current_user.full_name = sanitize_text(req.full_name)
+    pref = db.query(UserPreference).filter(UserPreference.user_id == current_user.id).first()
+    if not pref:
+        pref = UserPreference(user_id=current_user.id)
+        db.add(pref)
+    if req.preferred_broker is not None:
+        pref.preferred_broker = sanitize_text(req.preferred_broker).upper() or None
+    db.commit()
+    return _user_payload(current_user, db)
+
+
+@router.post("/logout-all")
+def logout_all_sessions(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    current_user.token_version += 1
+    db.add(AuditLog(user_id=current_user.id, action="LOGOUT_ALL_SESSIONS", resource="auth"))
+    db.commit()
+    return {"message": "Signed out from all active devices."}
+
+
+class GoogleStartReq(BaseModel):
+    return_origin: Optional[str] = None
+
+
+@router.post("/google/start")
+def google_oauth_start(req: GoogleStartReq, request: Request, response: Response):
+    cfg = get_settings()
+    if not cfg.GOOGLE_CLIENT_ID or not cfg.GOOGLE_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=400,
+            detail="Continue with Google requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configured on the server.",
+        )
+    verifier, challenge = generate_pkce_pair()
+    nonce = secrets.token_hex(12)
+    frontend_origin = _safe_frontend_origin(request, req.return_origin)
+    redirect_uri = f"{_backend_base_url(request)}/api/auth/google/callback"
+    state_token = create_access_token(
+        subject="google_login",
+        extra={
+            "purpose": "google_oauth_state",
+            "frontend_origin": frontend_origin,
+            "redirect_uri": redirect_uri,
+            "pkce_verifier": verifier,
+            "nonce": nonce,
+        },
+        expires_minutes=15,
+    )
+    auth_url = (
+        "https://accounts.google.com/o/oauth2/v2/auth"
+        f"?client_id={quote(cfg.GOOGLE_CLIENT_ID)}"
+        f"&redirect_uri={quote(redirect_uri, safe='')}"
+        f"&response_type=code"
+        f"&scope={quote('openid email profile')}"
+        f"&access_type=online"
+        f"&prompt=select_account"
+        f"&state={quote(state_token)}"
+        f"&code_challenge={quote(challenge)}"
+        f"&code_challenge_method=S256"
+    )
+    response.set_cookie(
+        key="tp_google_state",
+        value=state_token,
+        max_age=900,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return {"oauth_url": auth_url}
+
+
+def complete_google_oauth_callback(
+    params: dict[str, str],
+    cookie_state: Optional[str],
+    default_frontend_origin: str,
+    db: Session,
+    http_client: Optional[httpx.Client] = None,
+) -> dict:
+    cfg = get_settings()
+    if params.get("error"):
+        msg = sanitize_text(params.get("error_description") or params.get("error") or "Google sign-in cancelled.")
+        return {"ok": False, "redirect_url": f"{default_frontend_origin}/?auth_error={quote(msg)}"}
+
+    raw_state = (params.get("state") or "").strip()
+    state_payload = decode_access_token(raw_state) if raw_state else None
+    if not state_payload or state_payload.get("purpose") != "google_oauth_state":
+        return {"ok": False, "redirect_url": f"{default_frontend_origin}/?auth_error={quote('Invalid or expired Google sign-in session.')}"}
+
+    if cookie_state:
+        cookie_payload = decode_access_token(cookie_state)
+        if not cookie_payload or cookie_payload.get("nonce") != state_payload.get("nonce"):
+            return {"ok": False, "redirect_url": f"{default_frontend_origin}/?auth_error={quote('CSRF check failed for Google sign-in.')}"}
+
+    frontend_origin = state_payload.get("frontend_origin") or default_frontend_origin
+    code = (params.get("code") or "").strip()
+    if not code:
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?auth_error={quote('Google authorization code missing.')}"}
+
+    if not cfg.GOOGLE_CLIENT_ID or not cfg.GOOGLE_CLIENT_SECRET:
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?auth_error={quote('Google OAuth credentials missing on server.')}"}
+
+    token_form = {
+        "code": code,
+        "client_id": cfg.GOOGLE_CLIENT_ID,
+        "client_secret": cfg.GOOGLE_CLIENT_SECRET,
+        "redirect_uri": state_payload.get("redirect_uri") or f"{default_frontend_origin}/api/auth/google/callback",
+        "grant_type": "authorization_code",
+        "code_verifier": state_payload.get("pkce_verifier") or "",
+    }
+    if http_client is not None:
+        tok_resp = http_client.post("https://oauth2.googleapis.com/token", data=token_form, timeout=10.0)
+    else:
+        with httpx.Client(timeout=10.0) as client:
+            tok_resp = client.post("https://oauth2.googleapis.com/token", data=token_form)
+    tok_data = tok_resp.json() if tok_resp.content else {}
+    google_access = tok_data.get("access_token")
+    if tok_resp.status_code != 200 or not google_access:
+        msg = tok_data.get("error_description") or "Could not verify Google authorization."
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?auth_error={quote(msg)}"}
+
+    if http_client is not None:
+        info_resp = http_client.get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={"Authorization": f"Bearer {google_access}"},
+            timeout=10.0,
+        )
+    else:
+        with httpx.Client(timeout=10.0) as client:
+            info_resp = client.get(
+                "https://openidconnect.googleapis.com/v1/userinfo",
+                headers={"Authorization": f"Bearer {google_access}"},
+            )
+    info = info_resp.json() if info_resp.content else {}
+    sub = str(info.get("sub") or "").strip()
+    email = str(info.get("email") or "").strip().lower()
+    if info_resp.status_code != 200 or not sub or not email:
+        return {"ok": False, "redirect_url": f"{frontend_origin}/?auth_error={quote('Could not load verified Google profile.')}"}
+
+    user = db.query(User).filter((User.google_sub == sub) | (User.email == email)).first()
+    if not user:
+        base_local = re.sub(r"[^a-z0-9_]", "", email.split("@")[0]) or "trader"
+        uname = base_local[:48]
+        if db.query(User).filter(User.username == uname).first():
+            uname = f"{uname[:40]}_{secrets.token_hex(3)}"
+        user = User(
+            username=uname,
+            email=email,
+            full_name=sanitize_text(info.get("name") or uname),
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            role="TRADER",
+            is_active=True,
+            is_demo=False,
+            email_verified=bool(info.get("email_verified", True)),
+            auth_provider="google",
+            google_sub=sub,
+            onboarding_completed=False,
+        )
+        db.add(user)
+        db.flush()
+        _provision_user_workspace(db, user, is_demo=False)
+    else:
+        if not user.google_sub:
+            user.google_sub = sub
+        if info.get("email_verified"):
+            user.email_verified = True
+        if info.get("name") and user.full_name in ("Trader", user.username):
+            user.full_name = sanitize_text(info["name"])
+        user.last_login_at = now_ist()
+
+    raw_code = secrets.token_urlsafe(32)
+    db.add(BrokerOAuthHandoff(
+        code_hash=hashlib.sha256(raw_code.encode("utf-8")).hexdigest(),
+        user_id=user.id,
+        broker_name="GOOGLE_AUTH",
+        expires_at=now_ist() + timedelta(minutes=5),
+        used=False,
+    ))
+    db.add(AuditLog(user_id=user.id, action="GOOGLE_OAUTH_LOGIN", resource="auth"))
+    db.commit()
+    return {"ok": True, "user_id": user.id, "redirect_url": f"{frontend_origin}/?auth_handoff={quote(raw_code)}"}
+
+
+@router.get("/google/callback")
+def google_oauth_callback(request: Request, db: Session = Depends(get_db)):
+    params = {k: str(v) for k, v in request.query_params.items()}
+    cookie_state = request.cookies.get("tp_google_state")
+    base = _backend_base_url(request)
+    res = complete_google_oauth_callback(params, cookie_state, base, db)
+    resp = RedirectResponse(url=res["redirect_url"], status_code=302)
+    resp.delete_cookie("tp_google_state", path="/")
+    return resp
+
+
 @router.get("/me")
 def me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return _user_payload(current_user, db)
 
 
+class CompleteOnboardingReq(BaseModel):
+    preferred_broker: Optional[str] = None
+    chosen_path: str = "paper"
+
+
 @router.post("/complete-onboarding")
-def complete_onboarding(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def complete_onboarding(
+    req: Optional[CompleteOnboardingReq] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     current_user.onboarding_completed = True
+    if req and req.preferred_broker:
+        pref = db.query(UserPreference).filter(UserPreference.user_id == current_user.id).first()
+        if pref:
+            pref.preferred_broker = sanitize_text(req.preferred_broker).upper() or None
     db.commit()
     return {"onboarding_completed": True}
 

@@ -2,24 +2,21 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  ExternalLink,
   HelpCircle,
   KeyRound,
   Lock,
-  Plug,
-  Shield,
+  Mail,
   ShieldCheck,
 } from 'lucide-react';
 import { apiRequest, setAuthToken } from './services/api';
 import { useAppStore } from './store/useAppStore';
 import { TradePulseWebSocket } from './services/ws';
-import { BrokerCatalogItem, UserInfo } from './types';
+import { UserInfo } from './types';
 import { TopBar } from './components/layout/TopBar';
 import { LeftSidebar } from './components/layout/LeftSidebar';
 import { EmergencyBar } from './components/layout/EmergencyBar';
 import { OnboardingModal } from './components/common/OnboardingModal';
 import { AssistantDrawer } from './components/common/AssistantDrawer';
-import { BrokerLogo } from './components/common/BrokerLogo';
 import { OrderTicketModal } from './components/trading/OrderTicketModal';
 import { PreLiveModal } from './components/trading/PreLiveModal';
 
@@ -46,21 +43,24 @@ import { AdminSetup } from './pages/AdminSetup';
 interface LoginViewProps {
   initialNotice?: string | null;
   initialError?: string | null;
+  initialResetToken?: string | null;
 }
 
-const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) => {
+const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError, initialResetToken }) => {
   const { demoLogin, login, register, bootstrapSession } = useAppStore();
-  const [view, setView] = useState<'login' | 'brokers' | 'help' | 'register' | 'forgot' | 'reset' | 'admin_bootstrap'>('login');
-  const [username, setUsername] = useState('');
+  const [view, setView] = useState<'login' | 'help' | 'register' | 'forgot' | 'reset' | 'admin_bootstrap'>(
+    initialResetToken ? 'reset' : 'login'
+  );
+  const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [resetToken, setResetToken] = useState('');
+  const [resetToken, setResetToken] = useState(initialResetToken || '');
   const [bootstrapSecret, setBootstrapSecret] = useState('');
   const [hasAdmin, setHasAdmin] = useState<boolean>(true);
-  const [catalog, setCatalog] = useState<BrokerCatalogItem[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [connectingBroker, setConnectingBroker] = useState<string | null>(null);
+  const [googleEnabled, setGoogleEnabled] = useState<boolean>(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [err, setErr] = useState<string | null>(initialError || null);
   const [infoMsg, setInfoMsg] = useState<string | null>(initialNotice || null);
 
@@ -68,41 +68,26 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
     apiRequest<{ has_admin: boolean }>('/api/auth/setup-status')
       .then((res) => setHasAdmin(Boolean(res.has_admin)))
       .catch(() => {});
+    apiRequest<{ google_enabled: boolean }>('/api/auth/providers')
+      .then((res) => setGoogleEnabled(Boolean(res.google_enabled)))
+      .catch(() => {});
   }, []);
 
-  const openBrokerSelection = async () => {
+  const handleGoogleSignIn = async () => {
     setErr(null);
     setInfoMsg(null);
-    setView('brokers');
-    setCatalogLoading(true);
+    setGoogleBusy(true);
     try {
-      const res = await apiRequest<{ brokers: BrokerCatalogItem[] }>('/api/brokers/catalog');
-      setCatalog(res.brokers || []);
-    } catch (error: any) {
-      setErr(error.message);
-    } finally {
-      setCatalogLoading(false);
-    }
-  };
-
-  const connectWithBroker = async (brokerName: string) => {
-    setErr(null);
-    setConnectingBroker(brokerName);
-    try {
-      const res = await apiRequest<{ oauth_url: string }>('/api/brokers/oauth/start', {
+      const res = await apiRequest<{ oauth_url: string }>('/api/auth/google/start', {
         method: 'POST',
-        body: JSON.stringify({
-          broker_name: brokerName,
-          flow_intent: 'login',
-          return_origin: window.location.origin,
-        }),
+        body: JSON.stringify({ return_origin: window.location.origin }),
       });
       if (res.oauth_url) {
         window.location.assign(res.oauth_url);
       }
     } catch (error: any) {
       setErr(error.message);
-      setConnectingBroker(null);
+      setGoogleBusy(false);
     }
   };
 
@@ -112,9 +97,9 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
     setInfoMsg(null);
     try {
       if (view === 'register') {
-        await register(username, email, fullName, password);
+        await register(email, fullName, password);
       } else if (view === 'login') {
-        await login(username, password);
+        await login(identifier, password);
       } else if (view === 'forgot') {
         const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
           method: 'POST',
@@ -150,7 +135,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
 
   return (
     <div className="min-h-screen bg-terminal-bg text-terminal-fg flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-terminal-surface border border-terminal-border p-6 shadow-2xl space-y-5">
+      <div className="w-full max-w-md rounded-2xl bg-terminal-surface border border-terminal-border p-6 shadow-2xl space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-blue-600 flex items-center justify-center font-bold text-white">
@@ -158,7 +143,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
             </div>
             <div>
               <h1 className="text-lg font-bold text-terminal-fg">TradePulse Pro</h1>
-              <p className="text-xs text-terminal-muted">Indian Stock Market &amp; Automated Options Trading</p>
+              <p className="text-xs text-terminal-muted">Indian Stock Market &amp; Options Trading</p>
             </div>
           </div>
           <button
@@ -178,121 +163,43 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
         {err && <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-xs text-red-400">{err}</div>}
         {infoMsg && <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-400">{infoMsg}</div>}
 
-        {view === 'login' && (
-          <>
-            {/* Quick Simple Entry Actions */}
-            <div className="grid sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={openBrokerSelection}
-                className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-2"
-              >
-                <Plug className="w-4 h-4" /> Connect Trading Account
-              </button>
-              <button
-                type="button"
-                onClick={() => demoLogin().catch((e) => setErr(e.message))}
-                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2"
-              >
-                <ShieldCheck className="w-4 h-4" /> Continue with Paper Trading
-              </button>
-            </div>
+        {(view === 'login' || view === 'register') && (
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              disabled={!googleEnabled || googleBusy}
+              onClick={handleGoogleSignIn}
+              title={!googleEnabled ? 'Google Sign-In requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configured on the server' : undefined}
+              className={`w-full py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                googleEnabled
+                  ? 'bg-white text-slate-900 border-slate-300 hover:bg-slate-100'
+                  : 'bg-terminal-card text-terminal-muted border-terminal-border cursor-not-allowed'
+              }`}
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+              </svg>
+              <span>
+                {googleBusy
+                  ? 'Redirecting to Google...'
+                  : googleEnabled
+                  ? 'Continue with Google'
+                  : 'Continue with Google (Server Setup Pending)'}
+              </span>
+            </button>
 
             <div className="relative flex items-center text-xs text-terminal-muted">
               <div className="flex-1 border-t border-terminal-border" />
-              <span className="px-2">Sign in to TradePulse Pro</span>
+              <span className="px-2">{view === 'register' ? 'or sign up with email' : 'or sign in with email'}</span>
               <div className="flex-1 border-t border-terminal-border" />
             </div>
-          </>
+          </div>
         )}
 
-        {view === 'brokers' ? (
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  setErr(null);
-                  setView('login');
-                }}
-                className="inline-flex items-center gap-1 text-blue-400 hover:underline font-semibold"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
-              </button>
-              <span className="text-terminal-muted">Choose your stock broker</span>
-            </div>
-
-            <p className="text-terminal-muted leading-relaxed">
-              Select your existing broker below. Where partner login is active, you sign in directly on your broker&apos;s official page with OTP/2FA. For individual-setup brokers, sign into TradePulse first to connect your own private brokerage account in <strong>Trading Accounts</strong>.
-            </p>
-
-            {catalogLoading ? (
-              <div className="py-6 text-center text-terminal-muted">Loading supported brokers...</div>
-            ) : (
-              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-                {catalog.map((b) => (
-                  <div key={b.broker_name} className="p-3 rounded-xl bg-terminal-bg border border-terminal-border flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <BrokerLogo brokerName={b.broker_name} size="sm" />
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm text-terminal-fg flex flex-wrap items-center gap-2">
-                          <span>{b.display_name}</span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                              b.can_platform_oauth
-                                ? 'bg-emerald-500/15 text-emerald-500'
-                                : b.individual_setup_supported
-                                ? 'bg-violet-500/15 text-violet-400'
-                                : 'bg-amber-500/15 text-amber-400'
-                            }`}
-                          >
-                            {b.status_label}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-blue-400">{b.trader_auth_label}</div>
-                        <div className="text-[11px] text-terminal-muted mt-0.5 line-clamp-2">{b.status_summary}</div>
-                      </div>
-                    </div>
-                    {b.can_platform_oauth ? (
-                      <button
-                        type="button"
-                        disabled={connectingBroker === b.broker_name}
-                        onClick={() => connectWithBroker(b.broker_name)}
-                        className="shrink-0 px-3 py-2 rounded-lg font-semibold flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        {connectingBroker === b.broker_name ? 'Redirecting...' : 'Connect Account'}
-                      </button>
-                    ) : b.individual_setup_supported ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInfoMsg(`Sign in or create a free TradePulse account below, then open Trading Accounts to connect your personal ${b.display_name} account privately.`);
-                          setView('login');
-                        }}
-                        className="shrink-0 px-3 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 text-white text-[11px]"
-                      >
-                        Individual Setup
-                      </button>
-                    ) : (
-                      <span className="shrink-0 px-2.5 py-1.5 rounded-lg bg-terminal-card text-terminal-muted border border-terminal-border text-[11px]">
-                        Awaiting Approval
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => demoLogin().catch((e) => setErr(e.message))}
-              className="w-full py-2.5 rounded-xl bg-terminal-card border border-terminal-border hover:border-emerald-500 text-terminal-fg font-semibold flex items-center justify-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4 text-emerald-500" /> Practice First with Paper Trading (₹10,00,000 Virtual)
-            </button>
-          </div>
-        ) : view === 'help' ? (
+        {view === 'help' ? (
           <div className="space-y-3 text-xs">
             <button
               type="button"
@@ -305,45 +212,24 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
             <div className="space-y-2.5">
               <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
                 <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Safe Broker Sign-In (No Passwords Shared)
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Simple Account Login
                 </div>
                 <p className="text-terminal-muted leading-relaxed">
-                  When you choose &ldquo;Connect Trading Account&rdquo;, TradePulse Pro sends you directly to your broker&apos;s official login page (Zerodha, Dhan, Upstox, Fyers, or Angel One). You complete your password and OTP there, and return straight to your dashboard.
+                  Create your TradePulse Pro account with your email &amp; password (or Continue with Google when configured). You never need API keys or developer credentials to sign in.
                 </p>
               </div>
               <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
                 <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-400" /> Paper Trading vs Live Trading
+                  <ShieldCheck className="w-4 h-4 text-blue-400" /> Safe Broker Connections
                 </div>
                 <p className="text-terminal-muted leading-relaxed">
-                  Every user starts safely in Paper Trading mode with ₹10,00,000 virtual capital so you can watch live 5-minute charts, test strategies, and practice option trades with zero real-money risk.
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
-                <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-amber-500" /> Why is my broker marked &ldquo;Admin Setup Needed&rdquo;?
-                </div>
-                <p className="text-terminal-muted leading-relaxed">
-                  Indian brokers require a one-time app registration and compliance check performed once by your TradePulse Pro Administrator. Once they complete the Admin Wizard, traders see a simple one-click Sign In button.
+                  Your TradePulse Pro login is separate from your brokerage account. Once inside, open <strong>Trading Accounts</strong> to connect your broker through its official sign-in page, or practice first with ₹10,00,000 Paper Trading.
                 </p>
               </div>
             </div>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-3 text-xs">
-            {(view === 'login' || view === 'register' || view === 'admin_bootstrap') && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Username</label>
-                <input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                  placeholder="Enter your username"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
             {(view === 'register' || view === 'admin_bootstrap') && (
               <div>
                 <label className="text-terminal-muted block mb-1">Full Name</label>
@@ -351,6 +237,32 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   required
+                  placeholder="Enter your full name"
+                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+                />
+              </div>
+            )}
+
+            {view === 'admin_bootstrap' && (
+              <div>
+                <label className="text-terminal-muted block mb-1">Admin Username</label>
+                <input
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+                />
+              </div>
+            )}
+
+            {view === 'login' && (
+              <div>
+                <label className="text-terminal-muted block mb-1">Email or Username</label>
+                <input
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  required
+                  placeholder="you@example.com"
                   className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
                 />
               </div>
@@ -364,6 +276,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
+                  placeholder="you@example.com"
                   className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
                 />
               </div>
@@ -376,7 +289,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
                   value={resetToken}
                   onChange={(e) => setResetToken(e.target.value)}
                   required
-                  placeholder="Paste reset code"
+                  placeholder="Paste reset code from email"
                   className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
                 />
               </div>
@@ -390,7 +303,6 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
                   value={bootstrapSecret}
                   onChange={(e) => setBootstrapSecret(e.target.value)}
                   required
-                  placeholder="Configured server bootstrap key"
                   className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
                 />
               </div>
@@ -406,6 +318,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
+                  placeholder={view === 'register' ? 'Minimum 8 chars (letter + number)' : 'Enter password'}
                   className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
                 />
               </div>
@@ -415,25 +328,41 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
               type="submit"
               className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold flex items-center justify-center gap-1.5"
             >
-              {view === 'forgot' || view === 'reset' ? <KeyRound className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              {view === 'forgot' || view === 'reset' ? (
+                <KeyRound className="w-3.5 h-3.5" />
+              ) : view === 'register' ? (
+                <Mail className="w-3.5 h-3.5" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" />
+              )}
               {view === 'register'
-                ? 'Create Account'
+                ? 'Create TradePulse Account'
                 : view === 'forgot'
-                ? 'Send Password Reset'
+                ? 'Send Password Reset Email'
                 : view === 'reset'
                 ? 'Reset Password'
                 : view === 'admin_bootstrap'
                 ? 'Create Initial Administrator'
-                : 'Sign In to TradePulse Pro'}
+                : 'Sign In'}
             </button>
+
+            {view === 'login' && (
+              <button
+                type="button"
+                onClick={() => demoLogin().catch((e) => setErr(e.message))}
+                className="w-full py-2.5 rounded-xl bg-emerald-600/15 border border-emerald-500/40 hover:bg-emerald-600/25 text-emerald-500 text-xs font-bold flex items-center justify-center gap-2"
+              >
+                <ShieldCheck className="w-4 h-4" /> Explore Paper Trading (₹10,00,000 Virtual)
+              </button>
+            )}
           </form>
         )}
 
-        {view !== 'brokers' && view !== 'help' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-terminal-muted pt-1 border-t border-terminal-border">
+        {view !== 'help' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-terminal-muted pt-2 border-t border-terminal-border">
             {view === 'login' ? (
               <>
-                <button onClick={() => { setErr(null); setInfoMsg(null); setView('register'); }} className="text-blue-400 hover:underline">
+                <button onClick={() => { setErr(null); setInfoMsg(null); setView('register'); }} className="text-blue-400 hover:underline font-medium">
                   Create account
                 </button>
                 <button onClick={() => { setErr(null); setInfoMsg(null); setView('forgot'); }} className="text-blue-400 hover:underline">
@@ -476,6 +405,7 @@ export const App: React.FC = () => {
     fontSize,
     bootstrapSession,
     completeBrokerHandoff,
+    updateUserLocal,
     refreshCoreData,
     updateQuotesBatch,
     pushAlert,
@@ -485,19 +415,48 @@ export const App: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const handoffCode = params.get('broker_handoff');
+    const handoffCode = params.get('auth_handoff') || params.get('broker_handoff');
+    const isBrokerFlow = Boolean(params.get('broker_handoff'));
     const connectedBroker = params.get('broker_connected');
-    const brokerErr = params.get('broker_error');
+    const verifyToken = params.get('verify_email');
+    const resetTok = params.get('reset_token');
+    const authErr = params.get('auth_error') || params.get('broker_error');
+
+    if (resetTok) {
+      setInitialResetToken(resetTok);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    if (verifyToken) {
+      window.history.replaceState({}, '', window.location.pathname);
+      apiRequest('/api/auth/verify-email', {
+        method: 'POST',
+        body: JSON.stringify({ token: verifyToken }),
+      })
+        .then(() => {
+          setOauthNotice('Email verified cleanly.');
+          updateUserLocal({ email_verified: true });
+        })
+        .catch((e: any) => setOauthError(e.message));
+    }
 
     if (handoffCode) {
       window.history.replaceState({}, '', window.location.pathname);
       completeBrokerHandoff(handoffCode)
-        .then(() => setOauthNotice('Trading account verified via official broker sign-in.'))
+        .then(() => {
+          setOauthNotice(
+            isBrokerFlow ? 'Trading account verified via official broker sign-in.' : 'Signed in cleanly with Google.'
+          );
+          if (isBrokerFlow) {
+            setActivePage('brokers');
+          }
+        })
         .catch((e: any) => {
-          setOauthError(e.message || 'Could not complete broker sign-in.');
+          setOauthError(e.message || 'Could not complete sign-in.');
           bootstrapSession();
         });
       return;
@@ -505,21 +464,23 @@ export const App: React.FC = () => {
 
     if (connectedBroker) {
       window.history.replaceState({}, '', window.location.pathname);
-      setOauthNotice(`${connectedBroker} trading account connected cleanly.`);
+      setOauthNotice(`${connectedBroker} trading account connected and synchronized.`);
       setActivePage('brokers');
-    } else if (brokerErr) {
+    } else if (authErr) {
       window.history.replaceState({}, '', window.location.pathname);
-      setOauthError(brokerErr);
+      setOauthError(authErr);
     }
 
     bootstrapSession();
   }, []);
 
   useEffect(() => {
-    if (user && !user.onboarding_completed) {
+    if (user && !user.onboarding_completed && !user.is_demo) {
       setShowOnboarding(true);
+    } else {
+      setShowOnboarding(false);
     }
-  }, [user?.id]);
+  }, [user?.id, user?.onboarding_completed, user?.is_demo]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -586,7 +547,7 @@ export const App: React.FC = () => {
   }
 
   if (!isAuthenticated) {
-    return <LoginView initialNotice={oauthNotice} initialError={oauthError} />;
+    return <LoginView initialNotice={oauthNotice} initialError={oauthError} initialResetToken={initialResetToken} />;
   }
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';

@@ -520,7 +520,7 @@ def update_system_config(
 
 
 @router.get("/diagnostics")
-def get_admin_diagnostics(admin_user: User = Depends(require_admin), db: Session = Depends(get_db)):
+def get_admin_diagnostics(request: Request, admin_user: User = Depends(require_admin), db: Session = Depends(get_db)):
     db_ok = True
     alembic_rev = "unknown"
     try:
@@ -553,6 +553,9 @@ def get_admin_diagnostics(admin_user: User = Depends(require_admin), db: Session
             "feed_interrupted": market_data_engine.is_interrupted(),
             "secrets_valid": len(secret_errors) == 0,
             "cron_secret_configured": bool(settings.CRON_SECRET),
+            "google_oauth_configured": bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
+            "google_callback_url": f"{_backend_base_url(request)}/api/auth/google/callback",
+            "smtp_configured": bool(settings.SMTP_HOST and settings.SMTP_FROM),
         },
         "audit_logs": [
             {

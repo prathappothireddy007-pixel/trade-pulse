@@ -204,11 +204,11 @@ def list_supported_brokers():
 
 STATUS_DISPLAY_LABELS = {
     "CONNECTED": "Connected",
-    "RECONNECT_REQUIRED": "Reconnect Required",
+    "RECONNECT_REQUIRED": "Please Reconnect",
     "READY_TO_CONNECT": "Ready to Connect",
-    "INDIVIDUAL_SETUP_REQUIRED": "Individual Setup Required",
-    "AWAITING_BROKER_APPROVAL": "Awaiting Broker Approval",
-    "CURRENTLY_UNAVAILABLE": "Currently Unavailable",
+    "COMING_SOON": "Coming Soon",
+    "AWAITING_BROKER_APPROVAL": "Awaiting Partner Approval",
+    "TEMPORARILY_UNAVAILABLE": "Temporarily Unavailable",
 }
 
 
@@ -218,14 +218,13 @@ def public_broker_catalog(
     current_user: Optional[User] = Depends(_get_optional_user),
     db: Session = Depends(get_db),
 ):
-    """Multi-user broker catalog showing honest connection methods & status without exposing secrets."""
+    """Consumer-friendly broker catalog — zero developer fields, API keys, secrets, or redirect URLs."""
     configs = {c.broker_name: c for c in db.query(BrokerAppConfig).all()}
     user_conns: dict[str, BrokerConnection] = {}
     if current_user:
         for uc in db.query(BrokerConnection).filter(BrokerConnection.user_id == current_user.id).all():
             user_conns[uc.broker_name] = uc
 
-    base = _backend_base_url(request)
     items = []
     for bname, meta in SUPPORTED_BROKERS.items():
         if bname == "SIMULATED":
@@ -246,72 +245,60 @@ def public_broker_catalog(
 
         if uc and uc.status in ("CONNECTED", "PENDING_COMPLIANCE") and not uc_expired:
             status_code = "CONNECTED"
-            summary = f"Connected ({'Platform Login' if uc.connection_mode == 'PLATFORM_OAUTH' else 'Individual Account'}). Account synced."
+            summary = "Your brokerage account is connected and synced with TradePulse Pro."
         elif uc and (uc_expired or uc.status == "AUTH_FAILED" or (uc.status == "CONFIGURED_UNVERIFIED" and user_has_oauth_app and meta.get("oauth_supported"))):
             status_code = "RECONNECT_REQUIRED"
-            summary = "Daily broker session expired or awaiting sign-in. Click Reconnect Account to sign in officially."
+            summary = "Your trading session has expired. Please reconnect your trading account."
         elif platform_ready:
             status_code = "READY_TO_CONNECT"
-            summary = "Ready — Sign in directly on your broker's official page with OTP/2FA."
-        elif meta.get("multi_user_mode") == "PARTNER_APPROVAL_REQUIRED" and not meta.get("individual_setup_supported"):
+            summary = meta.get("trader_auth_description") or "Sign in cleanly on your broker's official page with OTP/2FA."
+        elif meta.get("multi_user_supported"):
             status_code = "AWAITING_BROKER_APPROVAL"
-            summary = meta.get("partner_approval_notes") or "Awaiting broker multi-user partner approval."
-        elif meta.get("individual_setup_supported"):
-            status_code = "INDIVIDUAL_SETUP_REQUIRED"
-            if meta.get("multi_user_mode") == "INDIVIDUAL_ONLY":
-                summary = "Multi-user login is not offered by this broker. Connect privately using your own Groww Trade API token."
-            elif meta.get("multi_user_mode") == "DEVELOPER_PORTAL_NO_DEMAT":
-                summary = "Multi-user platform key not published yet — connect using your own Angel One SmartAPI key or wait for platform setup."
-            else:
-                summary = "Multi-user platform login awaits broker partner approval. Meanwhile, you can connect your own brokerage API privately."
+            summary = f"{meta['name']} direct login is awaiting platform partner approval and is currently unavailable for one-click sign-in."
         else:
-            status_code = "CURRENTLY_UNAVAILABLE"
-            summary = "This broker integration is currently unavailable."
-
-        connection_methods = []
-        if meta.get("multi_user_supported"):
-            connection_methods.append({
-                "mode": "PLATFORM_OAUTH",
-                "label": "Official Platform Login (Multi-User)",
-                "available_now": platform_ready,
-                "reason": "Ready for one-click broker redirect." if platform_ready else (meta.get("partner_approval_notes") or "Awaiting platform partner configuration."),
-            })
-        if meta.get("individual_setup_supported"):
-            connection_methods.append({
-                "mode": "INDIVIDUAL",
-                "label": "Connect My Own Broker Account (Isolated)",
-                "available_now": True,
-                "reason": "Your own broker API keys/tokens stay strictly encrypted to your user account and are never shared.",
-            })
+            status_code = "COMING_SOON"
+            summary = f"{meta['name']} does not currently provide a third-party trader sign-in flow and is marked Coming Soon."
 
         items.append({
             "broker_name": bname,
             "display_name": meta["name"],
-            "technical_name": meta.get("technical_name", meta["name"]),
             "status": status_code,
             "status_label": STATUS_DISPLAY_LABELS.get(status_code, status_code),
             "status_summary": summary,
-            "trader_auth_label": meta.get("trader_auth_label") or meta["auth_method"],
-            "trader_auth_description": meta.get("trader_auth_description") or "",
+            "short_description": meta.get("trader_auth_description") or "",
+            "oauth_supported": bool(meta.get("oauth_supported", False)),
+            "can_connect": bool(platform_ready or (user_has_oauth_app and meta.get("oauth_supported"))),
+            "is_connected": status_code == "CONNECTED",
+            "reconnect_required": status_code == "RECONNECT_REQUIRED",
+            "user_connection_id": user_conn_id,
+            "capabilities": meta.get("capabilities", []),
+        })
+    return {"brokers": items}
+
+
+@router.get("/advanced-developer-catalog")
+def advanced_developer_catalog(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Hidden optional self-managed developer setup metadata (never used in ordinary onboarding or broker cards)."""
+    base = _backend_base_url(request)
+    items = []
+    for bname, meta in SUPPORTED_BROKERS.items():
+        if bname == "SIMULATED" or not meta.get("individual_setup_supported"):
+            continue
+        items.append({
+            "broker_name": bname,
+            "display_name": meta["name"],
+            "technical_name": meta.get("technical_name", meta["name"]),
             "oauth_supported": bool(meta.get("oauth_supported", False)),
             "supports_sandbox": bool(meta.get("supports_sandbox", False)),
-            "multi_user_supported": bool(meta.get("multi_user_supported", False)),
-            "multi_user_mode": meta.get("multi_user_mode", "INDIVIDUAL_ONLY"),
-            "developer_demat_required": bool(meta.get("developer_demat_required", True)),
-            "individual_setup_supported": bool(meta.get("individual_setup_supported", False)),
-            "can_platform_oauth": platform_ready,
-            "is_ready_for_traders": platform_ready,
-            "user_connection_id": user_conn_id,
-            "user_has_individual_app": user_has_oauth_app,
-            "capabilities": meta.get("capabilities", []),
-            "connection_methods": connection_methods,
             "individual_fields": meta.get("individual_fields", []),
             "individual_setup_steps": meta.get("individual_setup_steps", []),
             "callback_url": f"{base}/api/brokers/callback/{bname}",
             "developer_portal_url": meta.get("developer_portal_url", ""),
             "docs_url": meta.get("docs_url", ""),
-            "partner_approval_notes": meta.get("partner_approval_notes", ""),
-            "api_cost_summary": meta.get("api_cost_summary", ""),
             "sebi_notes": meta.get("sebi_notes", ""),
         })
     return {"brokers": items}

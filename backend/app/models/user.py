@@ -18,6 +18,9 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="TRADER")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auth_provider: Mapped[str] = mapped_column(String(24), nullable=False, default="password")  # password | google | broker
+    google_sub: Mapped[Optional[str]] = mapped_column(String(128), unique=True, index=True, nullable=True)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -40,6 +43,7 @@ class UserPreference(Base):
     high_contrast: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sidebar_collapsed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     trading_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="PAPER")  # OBSERVATION | SIGNAL | PAPER | LIVE
+    preferred_broker: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
     chart_preferences_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     notification_preferences_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -49,6 +53,17 @@ class UserPreference(Base):
 
 class PasswordResetToken(Base):
     __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EmailVerificationToken(Base):
+    __tablename__ = "email_verification_tokens"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)

@@ -747,6 +747,13 @@ export const AdminSetup: React.FC = () => {
               <div className="text-terminal-muted">Environment: <span className="text-terminal-fg font-mono">{diagnostics.server.environment}</span></div>
               <div className="text-terminal-muted">Message Bus: <span className="text-terminal-fg font-mono">{diagnostics.server.message_bus}</span></div>
               <div className="text-terminal-muted">Secrets Valid: <span className="text-emerald-500 font-semibold">{String(diagnostics.server.secrets_valid)}</span></div>
+              <div className="text-terminal-muted">Google Sign-In: <span className={diagnostics.server.google_oauth_configured ? 'text-emerald-500 font-semibold' : 'text-amber-400'}>{diagnostics.server.google_oauth_configured ? 'ENABLED' : 'ENV VARS NEEDED'}</span></div>
+              <div className="text-terminal-muted">SMTP Email: <span className={diagnostics.server.smtp_configured ? 'text-emerald-500 font-semibold' : 'text-amber-400'}>{diagnostics.server.smtp_configured ? 'ENABLED' : 'LOG FALLBACK'}</span></div>
+              {diagnostics.server.google_callback_url && (
+                <div className="pt-1 text-[10px] text-terminal-muted break-all">
+                  Google OAuth Callback: <code className="text-blue-400">{diagnostics.server.google_callback_url}</code>
+                </div>
+              )}
             </div>
 
             <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2">
