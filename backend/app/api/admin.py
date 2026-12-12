@@ -17,6 +17,7 @@ from app.core.security import SecretVault, mask_secret, sanitize_text
 from app.engines.broker_adapter import (
     SUPPORTED_BROKERS,
     build_official_oauth_start_url,
+    create_broker_http_client,
     get_live_broker_adapter,
 )
 from app.engines.market_data import market_data_engine
@@ -600,3 +601,42 @@ def admin_toggle_feed_interruption(interrupted: bool, admin_user: User = Depends
     db.add(AuditLog(user_id=admin_user.id, action="ADMIN_FEED_INTERRUPTION_TOGGLE", resource="market_data", details_json={"interrupted": interrupted}))
     db.commit()
     return {"feed_interrupted": market_data_engine.is_interrupted()}
+
+
+@router.get("/egress-status")
+def admin_egress_status(admin_user: User = Depends(require_admin)):
+    """Inspect real outbound public IP used by broker API adapters without fabricating addresses."""
+    is_vercel = bool(os.getenv("VERCEL"))
+    proxy_url = (settings.BROKER_OUTBOUND_PROXY_URL or "").strip()
+    expected_primary = (settings.EXPECTED_STATIC_OUTBOUND_IP or "").strip()
+    expected_secondary = (settings.SECONDARY_STATIC_OUTBOUND_IP or "").strip()
+    observed_ip: Optional[str] = None
+    probe_error: Optional[str] = None
+    try:
+        with create_broker_http_client(timeout_seconds=6.0) as client:
+            resp = client.get("https://api.ipify.org?format=json")
+            if resp.status_code == 200:
+                observed_ip = str(resp.json().get("ip") or "").strip() or None
+            else:
+                probe_error = f"HTTP {resp.status_code}"
+    except Exception as exc:
+        probe_error = str(exc)
+
+    classification = (
+        "DYNAMIC_SERVERLESS_UNSUITABLE"
+        if (is_vercel and not proxy_url)
+        else ("PROXY_ROUTED" if proxy_url else "PERSISTENT_HOST")
+    )
+    allowed = {ip for ip in (expected_primary, expected_secondary) if ip}
+    return {
+        "observed_egress_ip": observed_ip,
+        "egress_classification": classification,
+        "is_serverless": is_vercel,
+        "static_proxy_configured": bool(proxy_url),
+        "expected_primary_ip": expected_primary or None,
+        "expected_secondary_ip": expected_secondary or None,
+        "matches_registered_ip": bool(observed_ip and allowed and observed_ip in allowed),
+        "allow_live_trading": bool(settings.ALLOW_LIVE_TRADING),
+        "worker_running": bool(trading_worker.status_snapshot().get("running")),
+        "probe_error": probe_error,
+    }

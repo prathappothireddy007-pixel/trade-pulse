@@ -8,8 +8,17 @@ import uuid
 
 import httpx
 
+from app.core.config import get_settings
 from app.core.market_hours import now_ist
 from app.engines.market_data import market_data_engine
+
+
+def create_broker_http_client(timeout_seconds: float = 10.0) -> httpx.Client:
+    """Create an httpx.Client routed exclusively through the configured static-IP proxy when set."""
+    proxy_url = (get_settings().BROKER_OUTBOUND_PROXY_URL or "").strip()
+    if proxy_url:
+        return httpx.Client(timeout=timeout_seconds, proxy=proxy_url)
+    return httpx.Client(timeout=timeout_seconds)
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -434,7 +443,7 @@ class BaseHTTPLiveBrokerAdapter(BrokerAdapter):
         if self._client is not None:
             resp = self._client.request(method, url, headers=headers, json=json_body, params=params, timeout=self.timeout_seconds)
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
+            with create_broker_http_client(timeout_seconds=self.timeout_seconds) as client:
                 resp = client.request(method, url, headers=headers, json=json_body, params=params)
         try:
             payload = resp.json() if resp.content else {}
@@ -712,7 +721,7 @@ class ZerodhaKiteAdapter(BaseHTTPLiveBrokerAdapter):
         if self._client is not None:
             resp = self._client.post(url, data=form, headers={"X-Kite-Version": "3"}, timeout=self.timeout_seconds)
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
+            with create_broker_http_client(timeout_seconds=self.timeout_seconds) as client:
                 resp = client.post(url, data=form, headers={"X-Kite-Version": "3"})
         payload = resp.json() if resp.content else {}
         if resp.status_code == 200 and payload.get("data", {}).get("access_token"):
@@ -777,7 +786,7 @@ class ZerodhaKiteAdapter(BaseHTTPLiveBrokerAdapter):
         if self._client is not None:
             resp = self._client.post(url, headers=self._headers(), json=body, timeout=self.timeout_seconds)
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
+            with create_broker_http_client(timeout_seconds=self.timeout_seconds) as client:
                 resp = client.post(url, headers=self._headers(), json=body)
         if resp.status_code != 200:
             return {"required_margin": None, "error": f"HTTP {resp.status_code}"}
@@ -803,7 +812,7 @@ class ZerodhaKiteAdapter(BaseHTTPLiveBrokerAdapter):
             if self._client is not None:
                 resp = self._client.post(url, headers=self._headers(), data=form, timeout=self.timeout_seconds)
             else:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
+                with create_broker_http_client(timeout_seconds=self.timeout_seconds) as client:
                     resp = client.post(url, headers=self._headers(), data=form)
             payload = resp.json() if resp.content else {}
             if resp.status_code == 200 and payload.get("data", {}).get("order_id"):
@@ -854,7 +863,7 @@ class ZerodhaKiteAdapter(BaseHTTPLiveBrokerAdapter):
         if self._client is not None:
             resp = self._client.put(url, headers=self._headers(), data=form, timeout=self.timeout_seconds)
         else:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
+            with create_broker_http_client(timeout_seconds=self.timeout_seconds) as client:
                 resp = client.put(url, headers=self._headers(), data=form)
         if resp.status_code == 200:
             return {"broker_order_id": broker_order_id, "status": "PENDING", "message": "Kite order modified."}
@@ -1361,7 +1370,7 @@ def build_official_oauth_start_url(
                 if http_client is not None:
                     resp = http_client.post(url, headers=headers, timeout=10.0)
                 else:
-                    with httpx.Client(timeout=10.0) as client:
+                    with create_broker_http_client(timeout_seconds=10.0) as client:
                         resp = client.post(url, headers=headers)
                 payload = resp.json() if resp.content else {}
                 consent_id = payload.get("consentId")
@@ -1386,7 +1395,7 @@ def build_official_oauth_start_url(
                 if http_client is not None:
                     resp = http_client.post(url, headers=headers, timeout=10.0)
                 else:
-                    with httpx.Client(timeout=10.0) as client:
+                    with create_broker_http_client(timeout_seconds=10.0) as client:
                         resp = client.post(url, headers=headers)
                 payload = resp.json() if resp.content else {}
                 consent_id = payload.get("consentAppId")
@@ -1458,7 +1467,7 @@ def exchange_official_oauth_callback(
         if http_client is not None:
             resp = http_client.post(url, data=form, headers=headers, timeout=10.0)
         else:
-            with httpx.Client(timeout=10.0) as client:
+            with create_broker_http_client(timeout_seconds=10.0) as client:
                 resp = client.post(url, data=form, headers=headers)
         payload = resp.json() if resp.content else {}
         if resp.status_code == 200 and payload.get("access_token"):
@@ -1483,7 +1492,7 @@ def exchange_official_oauth_callback(
         if http_client is not None:
             resp = http_client.post(url, json=body, timeout=10.0)
         else:
-            with httpx.Client(timeout=10.0) as client:
+            with create_broker_http_client(timeout_seconds=10.0) as client:
                 resp = client.post(url, json=body)
         payload = resp.json() if resp.content else {}
         if resp.status_code == 200 and payload.get("access_token"):
@@ -1516,7 +1525,7 @@ def exchange_official_oauth_callback(
             if http_client is not None:
                 resp = http_client.post(url, headers=headers, timeout=10.0)
             else:
-                with httpx.Client(timeout=10.0) as client:
+                with create_broker_http_client(timeout_seconds=10.0) as client:
                     resp = client.post(url, headers=headers)
         else:
             url = f"https://auth.dhan.co/app/consumeApp-consent?tokenId={quote(token_id)}"
@@ -1524,7 +1533,7 @@ def exchange_official_oauth_callback(
             if http_client is not None:
                 resp = http_client.get(url, headers=headers, timeout=10.0)
             else:
-                with httpx.Client(timeout=10.0) as client:
+                with create_broker_http_client(timeout_seconds=10.0) as client:
                     resp = client.get(url, headers=headers)
 
         payload = resp.json() if resp.content else {}

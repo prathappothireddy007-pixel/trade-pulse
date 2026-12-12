@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+import os
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -78,6 +79,31 @@ class RiskEngine:
             tgt_price = max(Decimal("0.05"), (entry_price - tgt_offset).quantize(Decimal("0.05")))
         return sl_price, tgt_price
 
+    def _static_ip_host_check(self, broker: Optional[BrokerConnection]) -> tuple[bool, str]:
+        """Verify live broker requests can only originate from a dedicated static-IP host or static egress proxy."""
+        is_vercel = bool(os.getenv("VERCEL"))
+        proxy_url = (settings.BROKER_OUTBOUND_PROXY_URL or "").strip()
+        expected_primary = (settings.EXPECTED_STATIC_OUTBOUND_IP or "").strip()
+        expected_secondary = (settings.SECONDARY_STATIC_OUTBOUND_IP or "").strip()
+
+        if settings.ENFORCE_STATIC_IP_HOST and is_vercel and not proxy_url:
+            return (
+                False,
+                "Dynamic serverless host has no guaranteed static public IP. Run the backend on your Static-IP VPS or configure BROKER_OUTBOUND_PROXY_URL.",
+            )
+        if expected_primary and broker:
+            allowed_ips = {ip for ip in (expected_primary, expected_secondary) if ip}
+            if broker.static_ip_address and broker.static_ip_address.strip() not in allowed_ips:
+                return (
+                    False,
+                    f"Broker connection IP ({broker.static_ip_address}) does not match configured static egress IP ({expected_primary}).",
+                )
+        if proxy_url:
+            return True, "Broker requests routed exclusively through configured static outbound proxy."
+        if expected_primary:
+            return True, f"Persistent backend locked to registered static egress IP ({expected_primary})."
+        return True, "Persistent backend host active (configure EXPECTED_STATIC_OUTBOUND_IP for strict IP lock)."
+
     def get_active_live_broker(self, db: Session, user_id: int) -> Optional[BrokerConnection]:
         return (
             db.query(BrokerConnection)
@@ -136,6 +162,7 @@ class RiskEngine:
         enabled_strats = db.query(Strategy).filter(Strategy.user_id == user_id, Strategy.is_enabled == True).count()
         fresh_ok = not market_data_engine.is_interrupted() and len(market_data_engine.get_all_quotes()) > 0
         funds_synced = bool(funds.get("synced_at") and float(funds.get("available_margin", 0)) >= float(cfg.min_account_balance))
+        static_host_ok, static_host_detail = self._static_ip_host_check(b_ref)
 
         checks = [
             {
@@ -169,8 +196,12 @@ class RiskEngine:
             {
                 "key": "sebi_compliance",
                 "label": "SEBI Retail Algo Compliance (Static IPv4 & Algo ID)",
-                "passed": bool(b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified and b_ref.static_ip_address and b_ref.algo_id),
-                "detail": f"Static IP {b_ref.static_ip_address} | Algo ID {b_ref.algo_id}" if (b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified) else "Complete Static IPv4 whitelist and SEBI compliance verification in Broker Connections.",
+                "passed": bool(b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified and b_ref.static_ip_address and b_ref.algo_id and static_host_ok),
+                "detail": (
+                    f"Static IP {b_ref.static_ip_address} | Algo ID {b_ref.algo_id}"
+                    if (b_ref and b_ref.sebi_compliance_verified and b_ref.static_ip_verified and static_host_ok)
+                    else (static_host_detail if not static_host_ok else "Complete Static IPv4 whitelist and SEBI compliance verification in Broker Connections.")
+                ),
                 "required_for": ["MANUAL_LIVE", "AUTO_LIVE"],
             },
             {
@@ -271,6 +302,9 @@ class RiskEngine:
             else:
                 if not broker.sebi_compliance_verified or not broker.static_ip_verified:
                     failed.append("SEBI compliance & Static IPv4 whitelist must be verified.")
+                static_host_ok, static_host_detail = self._static_ip_host_check(broker)
+                if not static_host_ok:
+                    failed.append(static_host_detail)
                 if broker.token_expires_at and to_ist(broker.token_expires_at) <= now_ist():
                     failed.append("Broker daily session token has expired. Complete official daily login.")
                 perms = broker.permissions_json or {}

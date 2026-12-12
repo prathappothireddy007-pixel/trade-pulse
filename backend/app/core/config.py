@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     MARKET_DATA_STALE_SECONDS: int = 30
     DEFAULT_PAPER_BALANCE: float = 1000000.0  # INR 10,00,000
 
+    # Static Outbound IP & Persistent Backend Enforcement (for SEBI / Upstox Static IP)
+    BROKER_OUTBOUND_PROXY_URL: str = ""
+    EXPECTED_STATIC_OUTBOUND_IP: str = ""
+    SECONDARY_STATIC_OUTBOUND_IP: str = ""
+    ENFORCE_STATIC_IP_HOST: bool = True
+
     # Market Replay / Data Provider
     DATA_PROVIDER: str = "HISTORICAL_REPLAY"
     REPLAY_TICK_INTERVAL_SECONDS: float = 1.5

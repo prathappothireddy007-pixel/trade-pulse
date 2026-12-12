@@ -1,0 +1,8 @@
+{$API_DOMAIN:localhost} {
+	encode gzip
+
+	reverse_proxy backend:8000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}
