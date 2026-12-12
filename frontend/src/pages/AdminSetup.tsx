@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui';
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
@@ -284,34 +285,31 @@ export const AdminSetup: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-            <Shield className="w-5 h-5 text-blue-500" /> Administrator &amp; Developer Console
-          </h1>
-          <p className="text-xs text-terminal-muted">
-            One-time broker API registration wizard, OAuth redirect setup, market data provider settings, and system diagnostics. Hidden from non-technical traders.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-xs bg-terminal-surface border border-terminal-border rounded-lg p-1">
-          {[
-            ['wizard', '1-Time Broker Wizard'],
-            ['market', 'Market Data & Integrations'],
-            ['diagnostics', 'Server, DB & Logs'],
-          ].map(([k, label]) => (
-            <button
-              key={k}
-              onClick={() => setTab(k as any)}
-              className={`px-3 py-1.5 rounded-md font-semibold ${
-                tab === k ? 'bg-blue-600 text-white' : 'text-terminal-muted hover:text-terminal-fg'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title="Administrator & Developer Console"
+        icon={<Shield className="w-5 h-5" />}
+        subtitle="One-time broker API registration wizard, OAuth redirect setup, market data provider settings, and system diagnostics."
+        actions={
+          <div className="flex items-center gap-1.5 text-xs bg-terminal-surface border border-terminal-border rounded-xl p-1">
+            {[
+              ['wizard', '1-Time Broker Wizard'],
+              ['market', 'Market Data & Integrations'],
+              ['diagnostics', 'Server, DB & Logs'],
+            ].map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k as any)}
+                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                  tab === k ? 'bg-accent text-white' : 'text-terminal-muted hover:text-terminal-fg'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {msg && (
         <div
@@ -340,7 +338,7 @@ export const AdminSetup: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-sm text-terminal-fg">{b.display_name}</span>
                   <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                    className={`px-2 py-0.5 rounded text-2xs font-semibold ${
                       b.is_enabled_for_traders
                         ? 'bg-emerald-500/20 text-emerald-500'
                         : b.readiness_status === 'READY'
@@ -386,10 +384,10 @@ export const AdminSetup: React.FC = () => {
                 </p>
                 <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border space-y-2">
                   <div className="flex flex-wrap gap-2">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${current.developer_demat_required ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-500'}`}>
+                    <span className={`px-2 py-0.5 rounded text-2xs font-semibold ${current.developer_demat_required ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-500'}`}>
                       {current.developer_demat_required ? 'Developer Demat Account Required by Broker' : 'No Personal Trading Account Required from Developer'}
                     </span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-terminal-card border border-terminal-border text-terminal-fg">
+                    <span className="px-2 py-0.5 rounded text-2xs font-semibold bg-terminal-card border border-terminal-border text-terminal-fg">
                       {current.multi_user_mode}
                     </span>
                   </div>
@@ -750,7 +748,7 @@ export const AdminSetup: React.FC = () => {
               <div className="text-terminal-muted">Google Sign-In: <span className={diagnostics.server.google_oauth_configured ? 'text-emerald-500 font-semibold' : 'text-amber-400'}>{diagnostics.server.google_oauth_configured ? 'ENABLED' : 'ENV VARS NEEDED'}</span></div>
               <div className="text-terminal-muted">SMTP Email: <span className={diagnostics.server.smtp_configured ? 'text-emerald-500 font-semibold' : 'text-amber-400'}>{diagnostics.server.smtp_configured ? 'ENABLED' : 'LOG FALLBACK'}</span></div>
               {diagnostics.server.google_callback_url && (
-                <div className="pt-1 text-[10px] text-terminal-muted break-all">
+                <div className="pt-1 text-2xs text-terminal-muted break-all">
                   Google OAuth Callback: <code className="text-blue-400">{diagnostics.server.google_callback_url}</code>
                 </div>
               )}

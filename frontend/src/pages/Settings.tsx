@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
+import { Badge, Button, Card, Input, PageHeader, Select, toast } from '../components/ui';
 
 export const Settings: React.FC = () => {
   const { user, updateUserLocal, logout, theme, setTheme, language, setLanguage, fontSize, setFontSize, setActivePage, refreshCoreData } = useAppStore();
@@ -23,13 +24,13 @@ export const Settings: React.FC = () => {
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [preferredBroker, setPreferredBroker] = useState(user?.preferred_broker || '');
   const [verifyTokenInput, setVerifyTokenInput] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
-  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingPw, setSavingPw] = useState(false);
 
-  // Optional Developer-Only Self-Managed API Section (hidden by default from normal traders)
+  // Optional Developer-Only Self-Managed API Section
   const [showAdvancedDev, setShowAdvancedDev] = useState(false);
   const [devCatalog, setDevCatalog] = useState<any[]>([]);
   const [devBroker, setDevBroker] = useState('ZERODHA_KITE');
@@ -37,7 +38,7 @@ export const Settings: React.FC = () => {
   const [devApiKey, setDevApiKey] = useState('');
   const [devApiSecret, setDevApiSecret] = useState('');
   const [devAccessToken, setDevAccessToken] = useState('');
-  const [devMsg, setDevMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingDev, setSavingDev] = useState(false);
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
 
@@ -65,7 +66,7 @@ export const Settings: React.FC = () => {
   }, [showAdvancedDev]);
 
   const savePrefs = async () => {
-    setMsg(null);
+    setSavingPrefs(true);
     try {
       await apiRequest('/api/settings/preferences', {
         method: 'PUT',
@@ -92,26 +93,26 @@ export const Settings: React.FC = () => {
         });
         updateUserLocal(updatedUser);
       }
-      setMsg({ ok: true, text: 'Your profile and trading preferences have been saved.' });
+      toast.success('Your profile and trading preferences have been saved.');
       await refreshCoreData();
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
+    } finally {
+      setSavingPrefs(false);
     }
   };
 
   const sendVerificationEmail = async () => {
-    setMsg(null);
     try {
       const res = await apiRequest<{ message: string }>('/api/auth/send-verification', { method: 'POST' });
-      setMsg({ ok: true, text: res.message });
+      toast.info(res.message);
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
     }
   };
 
   const confirmVerificationToken = async () => {
     if (!verifyTokenInput.trim()) return;
-    setMsg(null);
     try {
       const res = await apiRequest<{ message: string; email_verified: boolean }>('/api/auth/verify-email', {
         method: 'POST',
@@ -119,9 +120,9 @@ export const Settings: React.FC = () => {
       });
       updateUserLocal({ email_verified: res.email_verified });
       setVerifyTokenInput('');
-      setMsg({ ok: true, text: res.message });
+      toast.success(res.message);
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
     }
   };
 
@@ -130,26 +131,26 @@ export const Settings: React.FC = () => {
       await apiRequest('/api/auth/logout-all', { method: 'POST' });
       logout();
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
     }
   };
 
   const changePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPwMsg(null);
+    setSavingPw(true);
     try {
       const res = await apiRequest<{ message: string; access_token?: string }>('/api/auth/change-password', {
         method: 'POST',
         body: JSON.stringify({ current_password: curPw, new_password: newPw }),
       });
-      if (res.access_token) {
-        setAuthToken(res.access_token);
-      }
+      if (res.access_token) setAuthToken(res.access_token);
       setCurPw('');
       setNewPw('');
-      setPwMsg({ ok: true, text: res.message });
+      toast.success(res.message);
     } catch (err: any) {
-      setPwMsg({ ok: false, text: err.message });
+      toast.error(err.message);
+    } finally {
+      setSavingPw(false);
     }
   };
 
@@ -157,7 +158,7 @@ export const Settings: React.FC = () => {
 
   const submitAdvancedDevBroker = async (e: React.FormEvent) => {
     e.preventDefault();
-    setDevMsg(null);
+    setSavingDev(true);
     try {
       const res = await apiRequest<{ next_step: string; connection: any }>('/api/brokers/individual/connect', {
         method: 'POST',
@@ -181,283 +182,248 @@ export const Settings: React.FC = () => {
           return;
         }
       }
-      setDevMsg({ ok: true, text: res.connection.notes || 'Self-managed connection verified cleanly.' });
+      toast.success(res.connection.notes || 'Self-managed connection verified cleanly.');
       await refreshCoreData();
     } catch (err: any) {
-      setDevMsg({ ok: false, text: err.message });
+      toast.error(err.message);
+    } finally {
+      setSavingDev(false);
     }
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-            <SettingsIcon className="w-5 h-5 text-blue-500" /> Account Profile &amp; Preferences
-          </h1>
-          <p className="text-xs text-terminal-muted">
-            Manage your profile, email verification, display theme, language, and password security.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {isAdmin && (
-            <button
-              onClick={() => setActivePage('admin_setup')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-terminal-surface border border-terminal-border text-xs font-semibold text-terminal-fg hover:border-blue-500"
-            >
-              <Shield className="w-4 h-4 text-blue-500" /> Administrator Console
-            </button>
-          )}
-          <button onClick={savePrefs} className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">
-            <Save className="w-4 h-4" /> Save Changes
-          </button>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Account Profile & Preferences"
+        icon={<SettingsIcon className="w-5 h-5" />}
+        subtitle="Manage your profile, email verification, display theme, language, and password security."
+        actions={
+          <div className="flex items-center gap-2">
+            {isAdmin && (
+              <Button variant="secondary" leftIcon={<Shield className="w-4 h-4 text-accent" />} onClick={() => setActivePage('admin_setup')}>
+                Administrator Console
+              </Button>
+            )}
+            <Button variant="success" loading={savingPrefs} leftIcon={<Save className="w-4 h-4" />} onClick={savePrefs}>
+              Save Changes
+            </Button>
+          </div>
+        }
+      />
 
-      {msg && (
-        <div className={`p-2.5 rounded-lg border text-xs ${msg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-400'}`}>
-          {msg.text}
-        </div>
-      )}
-
-      {/* Account Profile & Email Verification */}
-      <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-blue-500" /> Account Profile
-          </h3>
-          <button
-            type="button"
-            onClick={logoutAllDevices}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-muted hover:text-red-400"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out All Devices
-          </button>
-        </div>
-
-        <div className="grid sm:grid-cols-3 gap-3">
-          <div>
-            <label className="text-terminal-muted block mb-1">Full Name</label>
-            <input
+      <Card
+        title="Account Profile"
+        icon={<UserCheck className="w-4 h-4 text-accent" />}
+        actions={
+          <Button variant="secondary" size="sm" leftIcon={<LogOut className="w-3.5 h-3.5 text-bear" />} onClick={logoutAllDevices}>
+            Sign Out All Devices
+          </Button>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="grid sm:grid-cols-3 gap-3">
+            <Input
+              label="Full Name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               disabled={Boolean(user?.is_demo)}
-              className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
             />
-          </div>
-          <div>
-            <label className="text-terminal-muted block mb-1">Email Address</label>
-            <div className="flex items-center gap-2 px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-              <span className="truncate flex-1">{user?.email}</span>
-              {user?.email_verified ? (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-500 shrink-0">
-                  <CheckCircle2 className="w-3 h-3" /> Verified
-                </span>
-              ) : (
-                <span className="text-[10px] font-semibold text-amber-500 shrink-0">Unverified</span>
-              )}
+            <div>
+              <label className="tp-label block mb-1.5">Email Address</label>
+              <div className="h-9 flex items-center gap-2 px-3 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg">
+                <span className="truncate flex-1">{user?.email}</span>
+                {user?.email_verified ? (
+                  <Badge variant="bull"><CheckCircle2 className="w-3 h-3" /> Verified</Badge>
+                ) : (
+                  <Badge variant="warn">Unverified</Badge>
+                )}
+              </div>
             </div>
-          </div>
-          <div>
-            <label className="text-terminal-muted block mb-1">Preferred Broker</label>
-            <select
+            <Select
+              label="Preferred Broker"
               value={preferredBroker}
               onChange={(e) => setPreferredBroker(e.target.value)}
-              className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
-            >
-              <option value="">None / Paper Mode</option>
-              <option value="ZERODHA_KITE">Zerodha</option>
-              <option value="ANGEL_ONE">Angel One</option>
-              <option value="DHAN">Dhan</option>
-              <option value="UPSTOX">Upstox</option>
-              <option value="FYERS">Fyers</option>
-              <option value="GROWW">Groww</option>
-            </select>
+              options={[
+                { value: '', label: 'None / Paper Mode' },
+                { value: 'ZERODHA_KITE', label: 'Zerodha' },
+                { value: 'ANGEL_ONE', label: 'Angel One' },
+                { value: 'DHAN', label: 'Dhan' },
+                { value: 'UPSTOX', label: 'Upstox' },
+                { value: 'FYERS', label: 'Fyers' },
+                { value: 'GROWW', label: 'Groww' },
+              ]}
+            />
           </div>
-        </div>
 
-        {!user?.is_demo && !user?.email_verified && (
-          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-amber-400">Verify your email address to enable account recovery emails.</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={sendVerificationEmail} className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-blue-600 text-white font-semibold">
-                <Mail className="w-3.5 h-3.5" /> Send Verification Email
-              </button>
-              <input
-                value={verifyTokenInput}
-                onChange={(e) => setVerifyTokenInput(e.target.value)}
-                placeholder="Or paste verification code"
-                className="px-2.5 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-              />
-              <button type="button" onClick={confirmVerificationToken} className="px-2.5 py-1.5 rounded bg-emerald-600 text-white font-semibold">
-                Verify
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="grid md:grid-cols-2 gap-4 text-xs">
-        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3">
-          <h3 className="text-sm font-semibold text-terminal-fg">Display &amp; Chart Preferences</h3>
-          <div>
-            <label className="text-terminal-muted block mb-1">Appearance Theme</label>
-            <select value={theme} onChange={(e) => setTheme(e.target.value as any)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-              <option value="dark">Dark Terminal (Recommended)</option>
-              <option value="light">Light Theme</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-terminal-muted block mb-1">Language</label>
-            <select value={language} onChange={(e) => setLanguage(e.target.value as any)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-              <option value="en">English</option>
-              <option value="te">తెలుగు (Telugu)</option>
-            </select>
-          </div>
-          <div>
-            <label className="text-terminal-muted block mb-1">Text Size</label>
-            <select value={fontSize} onChange={(e) => setFontSize(e.target.value as any)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-              <option value="compact">Compact</option>
-              <option value="normal">Normal</option>
-              <option value="large">Large</option>
-            </select>
-          </div>
-          {prefs && (
-            <div>
-              <label className="text-terminal-muted block mb-1">Default Chart Interval</label>
-              <select
-                value={prefs.default_timeframe}
-                onChange={(e) => setPrefs({ ...prefs, default_timeframe: e.target.value })}
-                className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
-              >
-                <option value="5m">5 Minutes (Recommended Default)</option>
-                <option value="1m">1 Minute</option>
-                <option value="15m">15 Minutes</option>
-              </select>
+          {!user?.is_demo && !user?.email_verified && (
+            <div className="p-3 rounded-xl bg-warn/10 border border-warn/30 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-warn">Verify your email address to enable account recovery emails.</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="primary" leftIcon={<Mail className="w-3.5 h-3.5" />} onClick={sendVerificationEmail}>
+                  Send Verification Email
+                </Button>
+                <div className="w-44">
+                  <Input
+                    mono
+                    value={verifyTokenInput}
+                    onChange={(e) => setVerifyTokenInput(e.target.value)}
+                    placeholder="Verification code..."
+                  />
+                </div>
+                <Button size="sm" variant="success" onClick={confirmVerificationToken}>
+                  Verify
+                </Button>
+              </div>
             </div>
           )}
         </div>
+      </Card>
 
-        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3">
-          <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-2">
-            <BellRing className="w-4 h-4 text-amber-500" /> Trade &amp; Alert Notifications
-          </h3>
-          <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
-            <input type="checkbox" checked={browserAlerts} onChange={(e) => setBrowserAlerts(e.target.checked)} />
-            Show buy/sell signals and order updates in notification tray
-          </label>
-          <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
-            <input type="checkbox" checked={tradeSounds} onChange={(e) => setTradeSounds(e.target.checked)} />
-            Highlight urgent stop-loss and risk limit alerts
-          </label>
-          <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-muted leading-relaxed">
-            Sign-In Method: <span className="text-terminal-fg font-semibold capitalize">{user?.auth_provider || 'password'}</span> · Account ID: <span className="font-mono text-terminal-fg">{user?.username}</span>
+      <div className="grid md:grid-cols-2 gap-4 text-xs">
+        <Card title="Display & Chart Preferences">
+          <div className="space-y-3">
+            <Select
+              label="Appearance Theme"
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as any)}
+              options={[
+                { value: 'dark', label: 'Dark Terminal (Recommended)' },
+                { value: 'light', label: 'Light Theme' },
+              ]}
+            />
+            <Select
+              label="Language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as any)}
+              options={[
+                { value: 'en', label: 'English' },
+                { value: 'te', label: 'తెలుగు (Telugu)' },
+              ]}
+            />
+            <Select
+              label="Text Size"
+              value={fontSize}
+              onChange={(e) => setFontSize(e.target.value as any)}
+              options={[
+                { value: 'compact', label: 'Compact' },
+                { value: 'normal', label: 'Normal' },
+                { value: 'large', label: 'Large' },
+              ]}
+            />
+            {prefs && (
+              <Select
+                label="Default Chart Interval"
+                value={prefs.default_timeframe}
+                onChange={(e) => setPrefs({ ...prefs, default_timeframe: e.target.value })}
+                options={[
+                  { value: '5m', label: '5 Minutes (Recommended Default)' },
+                  { value: '1m', label: '1 Minute' },
+                  { value: '15m', label: '15 Minutes' },
+                ]}
+              />
+            )}
           </div>
-        </div>
+        </Card>
+
+        <Card title="Trade & Alert Notifications" icon={<BellRing className="w-4 h-4 text-warn" />}>
+          <div className="space-y-3">
+            <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
+              <input type="checkbox" checked={browserAlerts} onChange={(e) => setBrowserAlerts(e.target.checked)} />
+              Show buy/sell signals and order updates in notification tray
+            </label>
+            <label className="flex items-center gap-2 text-terminal-fg cursor-pointer">
+              <input type="checkbox" checked={tradeSounds} onChange={(e) => setTradeSounds(e.target.checked)} />
+              Highlight urgent stop-loss and risk limit alerts
+            </label>
+            <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border text-terminal-muted leading-relaxed">
+              Sign-In Method: <span className="text-terminal-fg font-semibold capitalize">{user?.auth_provider || 'password'}</span> · Account ID:{' '}
+              <span className="tp-num text-terminal-fg">{user?.username}</span>
+            </div>
+          </div>
+        </Card>
       </div>
 
-      <form onSubmit={changePassword} className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
-        <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-blue-500" /> Account Password
-        </h3>
-        {user?.is_demo ? (
-          <p className="text-terminal-muted">Temporary paper-demo sessions do not have a password. Create a personal account from the sign-in screen to save long-term settings.</p>
-        ) : user?.auth_provider === 'google' ? (
-          <p className="text-terminal-muted">Your account signs in using Google. Password management is handled through Google Account security.</p>
-        ) : (
-          <div className="grid sm:grid-cols-3 gap-3 items-end">
-            <div>
-              <label className="text-terminal-muted block mb-1">Current Password</label>
-              <input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
+      <Card title="Account Password" icon={<KeyRound className="w-4 h-4 text-accent" />}>
+        <form onSubmit={changePassword} className="space-y-3 text-xs">
+          {user?.is_demo ? (
+            <p className="text-terminal-muted">Temporary paper-demo sessions do not have a password. Create a personal account from the sign-in screen to save long-term settings.</p>
+          ) : user?.auth_provider === 'google' ? (
+            <p className="text-terminal-muted">Your account signs in using Google. Password management is handled through Google Account security.</p>
+          ) : (
+            <div className="grid sm:grid-cols-3 gap-3 items-end">
+              <Input label="Current Password" type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} />
+              <Input label="New Password (8+ chars, letter & number)" type="password" required value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+              <Button type="submit" variant="primary" loading={savingPw}>
+                Update Password
+              </Button>
             </div>
-            <div>
-              <label className="text-terminal-muted block mb-1">New Password (8+ chars, letter &amp; number)</label>
-              <input type="password" required value={newPw} onChange={(e) => setNewPw(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg" />
-            </div>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">
-              Update Password
-            </button>
-          </div>
-        )}
-        {pwMsg && (
-          <div className={`p-2 rounded border ${pwMsg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-500'}`}>
-            {pwMsg.text}
-          </div>
-        )}
-      </form>
+          )}
+        </form>
+      </Card>
 
-      {/* Optional Advanced Developer Section (Hidden by Default — Never Shown During Normal Onboarding or Trading Accounts) */}
-      <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3 text-xs">
-        <label className="flex items-center justify-between gap-3 cursor-pointer">
+      <Card>
+        <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
           <span className="flex items-center gap-2 font-semibold text-terminal-muted">
-            <Code2 className="w-4 h-4" /> Advanced: Self-Managed Personal Broker API Connection (For Developers Only)
+            <Code2 className="w-4 h-4" /> Advanced: Self-Managed Personal Broker API Connection (Quick Shortcut)
           </span>
           <input type="checkbox" checked={showAdvancedDev} onChange={(e) => setShowAdvancedDev(e.target.checked)} />
         </label>
 
         {showAdvancedDev && (
-          <form onSubmit={submitAdvancedDevBroker} className="pt-3 border-t border-terminal-border space-y-3">
+          <form onSubmit={submitAdvancedDevBroker} className="pt-3 mt-3 border-t border-terminal-border space-y-3 text-xs">
             <p className="text-terminal-muted">
-              Ordinary traders do not need this section. Only use this if you registered your own personal developer app with a broker. Credentials entered here remain strictly isolated to your user account and are never shared.
+              You can also configure these directly on the <strong>Trading Accounts</strong> page. Credentials stay strictly encrypted per user.
             </p>
-            {devMsg && (
-              <div className={`p-2 rounded border ${devMsg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-400'}`}>
-                {devMsg.text}
-              </div>
-            )}
             <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-terminal-muted block mb-1">Broker</label>
-                <select value={devBroker} onChange={(e) => setDevBroker(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-                  {devCatalog.map((b) => (
-                    <option key={b.broker_name} value={b.broker_name}>
-                      {b.display_name} ({b.technical_name})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <Select
+                label="Broker"
+                value={devBroker}
+                onChange={(e) => setDevBroker(e.target.value)}
+                options={devCatalog.map((b) => ({
+                  value: b.broker_name,
+                  label: `${b.display_name} (${b.technical_name})`,
+                }))}
+              />
               {currentDevMeta?.oauth_supported && (
                 <div>
-                  <label className="text-terminal-muted block mb-1">Callback URL</label>
+                  <label className="tp-label block mb-1.5">Callback URL</label>
                   <div className="flex items-center gap-1.5">
-                    <code className="flex-1 px-2 py-2 rounded bg-terminal-bg border border-terminal-border font-mono text-[10px] truncate">{currentDevMeta.callback_url}</code>
-                    <button type="button" onClick={() => navigator.clipboard.writeText(currentDevMeta.callback_url)} className="px-2 py-2 rounded bg-terminal-card border border-terminal-border">
+                    <code className="flex-1 h-9 flex items-center px-2.5 rounded-lg bg-terminal-bg border border-terminal-border tp-num text-2xs truncate">
+                      {currentDevMeta.callback_url}
+                    </code>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label="Copy callback URL"
+                      onClick={() => {
+                        navigator.clipboard.writeText(currentDevMeta.callback_url);
+                        toast.info('Callback URL copied.');
+                      }}
+                    >
                       <ClipboardCopy className="w-3.5 h-3.5" />
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
               {currentDevMeta?.individual_fields?.includes('client_id') && (
-                <div>
-                  <label className="text-terminal-muted block mb-1">Client ID</label>
-                  <input required value={devClientId} onChange={(e) => setDevClientId(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-                </div>
+                <Input label="Client ID" mono required value={devClientId} onChange={(e) => setDevClientId(e.target.value)} />
               )}
               {currentDevMeta?.individual_fields?.includes('api_key') && (
-                <div>
-                  <label className="text-terminal-muted block mb-1">API Key / App ID</label>
-                  <input type="password" required value={devApiKey} onChange={(e) => setDevApiKey(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-                </div>
+                <Input label="API Key / App ID" type="password" mono required value={devApiKey} onChange={(e) => setDevApiKey(e.target.value)} />
               )}
               {currentDevMeta?.individual_fields?.includes('api_secret') && (
-                <div>
-                  <label className="text-terminal-muted block mb-1">API Secret</label>
-                  <input type="password" required value={devApiSecret} onChange={(e) => setDevApiSecret(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-                </div>
+                <Input label="API Secret" type="password" mono required value={devApiSecret} onChange={(e) => setDevApiSecret(e.target.value)} />
               )}
               {currentDevMeta?.individual_fields?.includes('access_token') && (
-                <div>
-                  <label className="text-terminal-muted block mb-1">Access Token</label>
-                  <input type="password" required value={devAccessToken} onChange={(e) => setDevAccessToken(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-                </div>
+                <Input label="Access Token" type="password" mono required value={devAccessToken} onChange={(e) => setDevAccessToken(e.target.value)} />
               )}
             </div>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">
+            <Button type="submit" variant="primary" loading={savingDev}>
               Connect Self-Managed Account
-            </button>
+            </Button>
           </form>
         )}
-      </div>
+      </Card>
     </div>
   );
 };

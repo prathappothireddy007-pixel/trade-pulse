@@ -1,29 +1,51 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ListOrdered, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import { OrderItem } from '../types';
+import { inr, relativeTime } from '../lib/format';
+import {
+  Badge,
+  Button,
+  Card,
+  CardSkeleton,
+  DataTable,
+  DataTableColumn,
+  EmptyState,
+  Input,
+  PageHeader,
+  SegmentedTabs,
+  Sheet,
+  StatTile,
+  toast,
+} from '../components/ui';
 
 const TABS = [
-  { key: 'ALL', label: 'All' },
-  { key: 'PENDING', label: 'Pending' },
-  { key: 'OPEN', label: 'Open' },
-  { key: 'FULLY_FILLED', label: 'Completed' },
-  { key: 'PARTIALLY_FILLED', label: 'Partial' },
-  { key: 'REJECTED', label: 'Rejected' },
-  { key: 'CANCELLED', label: 'Cancelled' },
+  { value: 'ALL', label: 'All' },
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'OPEN', label: 'Open' },
+  { value: 'FULLY_FILLED', label: 'Completed' },
+  { value: 'PARTIALLY_FILLED', label: 'Partial' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'CANCELLED', label: 'Cancelled' },
 ];
 
 export const Orders: React.FC = () => {
   const { user, refreshCoreData } = useAppStore();
   const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('ALL');
   const [editing, setEditing] = useState<{ order: OrderItem; price: string; trigger: string; qty: string } | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [reconciling, setReconciling] = useState(false);
 
   const load = async () => {
-    const res = await apiRequest<OrderItem[]>('/api/trading/orders');
-    setOrders(res);
+    setLoading(true);
+    try {
+      const res = await apiRequest<OrderItem[]>('/api/trading/orders');
+      setOrders(res);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -34,11 +56,11 @@ export const Orders: React.FC = () => {
     if (!window.confirm(`Confirm cancellation of ${o.transaction_type} ${o.trading_symbol} (${o.client_order_id})?`)) return;
     try {
       await apiRequest(`/api/trading/orders/${o.id}/cancel`, { method: 'POST' });
-      setMsg(`Order ${o.client_order_id} cancelled.`);
+      toast.info(`Order ${o.client_order_id} cancelled.`);
       await load();
       await refreshCoreData();
     } catch (err: any) {
-      setMsg(`Cancel failed: ${err.message}`);
+      toast.error(`Cancel failed: ${err.message}`);
     }
   };
 
@@ -53,58 +75,190 @@ export const Orders: React.FC = () => {
           quantity: editing.qty ? Number(editing.qty) : null,
         }),
       });
-      setMsg(`Order ${editing.order.client_order_id} modified.`);
+      toast.success(`Order ${editing.order.client_order_id} modified.`);
       setEditing(null);
       await load();
       await refreshCoreData();
     } catch (err: any) {
-      setMsg(`Modify failed: ${err.message}`);
+      toast.error(`Modify failed: ${err.message}`);
     }
   };
 
   const reconcile = async () => {
+    setReconciling(true);
     try {
       const res = await apiRequest('/api/trading/reconcile', { method: 'POST' });
-      setMsg(`Reconciled ${res.updated_orders?.length || 0} orders. Healthy: ${res.live_reconciliation_ok ? 'YES' : 'NO'}`);
+      toast.success(`Reconciled ${res.updated_orders?.length || 0} orders. Healthy: ${res.live_reconciliation_ok ? 'YES' : 'NO'}`);
       await load();
       await refreshCoreData();
     } catch (err: any) {
-      setMsg(err.message);
+      toast.error(err.message);
+    } finally {
+      setReconciling(false);
     }
   };
 
-  const shown =
-    filter === 'ALL'
-      ? orders
-      : filter === 'OPEN'
-      ? orders.filter((o) => ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(o.status))
-      : orders.filter((o) => o.status === filter);
+  const shown = useMemo(
+    () =>
+      filter === 'ALL'
+        ? orders
+        : filter === 'OPEN'
+        ? orders.filter((o) => ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED', 'UNKNOWN'].includes(o.status))
+        : orders.filter((o) => o.status === filter),
+    [orders, filter]
+  );
 
+  const filledCount = orders.filter((o) => o.status === 'FULLY_FILLED').length;
+  const openCount = orders.filter((o) => ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.status)).length;
+  const rejectedCount = orders.filter((o) => o.status === 'REJECTED').length;
   const unknownCount = orders.filter((o) => o.status === 'UNKNOWN').length;
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+  const columns: DataTableColumn<OrderItem>[] = [
+    {
+      key: 'id',
+      header: 'Order / Broker Ref',
+      csvValue: (o) => o.broker_order_id || o.client_order_id,
+      render: (o) => (
+        <div className="tp-num text-2xs">
+          <div className="text-terminal-fg font-semibold">{o.broker_order_id || o.client_order_id}</div>
+          <div className="text-terminal-muted">{o.client_order_id}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'symbol',
+      header: 'Symbol',
+      sortValue: (o) => o.trading_symbol,
+      csvValue: (o) => o.trading_symbol,
+      render: (o) => (
         <div>
-          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-            <ListOrdered className="w-5 h-5 text-blue-500" /> Broker-Synchronized Order Book
-          </h1>
-          <p className="text-xs text-terminal-muted">
-            Idempotent persistent order states with broker references, algo tagging, modification, and reconciliation ({user?.trading_mode || 'PAPER'}).
-          </p>
+          <div className="font-semibold text-terminal-fg">{o.trading_symbol}</div>
+          <div className="text-2xs text-warn">{o.execution_mode} · {o.product || 'MIS'} · {o.exchange}</div>
         </div>
-        <div className="flex flex-wrap gap-2 text-xs">
-          <button onClick={reconcile} className="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-400 font-semibold">
-            Reconcile Live OMS
-          </button>
-          <button onClick={() => load()} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-fg">
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </button>
+      ),
+    },
+    {
+      key: 'side',
+      header: 'Side / Intent',
+      csvValue: (o) => o.transaction_type,
+      render: (o) => (
+        <div>
+          <Badge variant={o.transaction_type === 'BUY' ? 'bull' : 'bear'}>{o.transaction_type}</Badge>
+          <div className="text-2xs text-terminal-muted mt-0.5">{o.intent}</div>
         </div>
-      </div>
+      ),
+    },
+    {
+      key: 'type',
+      header: 'Order / Price',
+      hideMobile: true,
+      render: (o) => (
+        <div className="tp-num text-2xs">
+          <div>{o.order_type}</div>
+          <div className="text-terminal-muted">{o.price > 0 ? inr(o.price) : 'MKT'}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'qty',
+      header: 'Qty (Filled)',
+      numeric: true,
+      sortValue: (o) => o.quantity,
+      csvValue: (o) => `${o.filled_quantity}/${o.quantity}`,
+      render: (o) => `${o.filled_quantity} / ${o.quantity}`,
+    },
+    {
+      key: 'fill',
+      header: 'Avg Fill',
+      numeric: true,
+      sortValue: (o) => o.average_fill_price || 0,
+      csvValue: (o) => o.average_fill_price || 0,
+      render: (o) => (o.average_fill_price ? inr(o.average_fill_price) : '-'),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      sortValue: (o) => o.status,
+      csvValue: (o) => o.status,
+      render: (o) => (
+        <Badge variant={o.status === 'FULLY_FILLED' ? 'bull' : o.status === 'REJECTED' || o.status === 'UNKNOWN' ? 'bear' : 'warn'}>
+          {o.status}
+        </Badge>
+      ),
+    },
+    {
+      key: 'time',
+      header: 'Reason / Time',
+      render: (o) => (
+        <div className="max-w-xs text-2xs">
+          <div className="text-terminal-fg truncate">{o.reason}</div>
+          {o.rejection_reason && <div className="text-bear truncate">{o.rejection_reason}</div>}
+          {o.created_at && <div className="text-terminal-muted">{relativeTime(o.created_at)}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Action',
+      align: 'right',
+      render: (o) =>
+        ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.status) ? (
+          <div className="inline-flex gap-1 whitespace-nowrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                setEditing({
+                  order: o,
+                  price: String(o.price || ''),
+                  trigger: String(o.trigger_price || ''),
+                  qty: String(o.quantity),
+                })
+              }
+            >
+              Modify
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => cancel(o)}>
+              Cancel
+            </Button>
+          </div>
+        ) : null,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Broker-Synchronized Order Book"
+        icon={<ListOrdered className="w-5 h-5" />}
+        subtitle={`Idempotent order states, broker references, algo tagging, modification, and reconciliation (${user?.trading_mode || 'PAPER'}).`}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={reconciling} onClick={reconcile}>
+              Reconcile Live OMS
+            </Button>
+            <Button variant="secondary" leftIcon={<RefreshCw className="w-3.5 h-3.5" />} onClick={load}>
+              Refresh
+            </Button>
+          </div>
+        }
+      />
+
+      {loading && orders.length === 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatTile label="Total Orders" value={String(orders.length)} />
+          <StatTile label="Filled" value={String(filledCount)} accent="bull" />
+          <StatTile label="Open / Working" value={String(openCount)} />
+          <StatTile label="Rejected" value={String(rejectedCount)} accent={rejectedCount > 0 ? 'bear' : 'default'} />
+        </div>
+      )}
 
       {unknownCount > 0 && (
-        <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/50 text-xs text-red-400 flex items-center gap-2">
+        <div className="p-3.5 rounded-xl bg-bear/15 border border-bear/40 text-xs text-bear flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
             {unknownCount} order(s) have UNKNOWN execution status due to timeout/disconnect. Automated entries are blocked until reconciled.
@@ -112,151 +266,63 @@ export const Orders: React.FC = () => {
         </div>
       )}
 
-      {msg && <div className="p-2.5 rounded-lg bg-blue-500/15 border border-blue-500/40 text-xs text-blue-400">{msg}</div>}
-
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-1.5 text-xs">
-        {TABS.map((tb) => (
-          <button
-            key={tb.key}
-            onClick={() => setFilter(tb.key)}
-            className={`px-3 py-1.5 rounded-lg border font-medium ${
-              filter === tb.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-terminal-surface border-terminal-border text-terminal-muted hover:text-terminal-fg'
-            }`}
-          >
-            {tb.label}
-          </button>
-        ))}
+      <div className="overflow-x-auto pb-1">
+        <SegmentedTabs layoutId="orderbook-filter-tabs" value={filter} onChange={setFilter} options={TABS} />
       </div>
 
-      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-        <table className="w-full text-xs text-left">
-          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
-            <tr>
-              <th className="px-3 py-2.5">Order / Broker / Exch ID</th>
-              <th className="px-3 py-2.5">Symbol / Product</th>
-              <th className="px-3 py-2.5">Side / Intent</th>
-              <th className="px-3 py-2.5">Type / Limit / Trig</th>
-              <th className="px-3 py-2.5 text-right">Qty (Filled)</th>
-              <th className="px-3 py-2.5 text-right">Avg Fill</th>
-              <th className="px-3 py-2.5">Status</th>
-              <th className="px-3 py-2.5">Reason / Time</th>
-              <th className="px-3 py-2.5 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-terminal-border/60">
-            {shown.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-terminal-muted">
-                  No orders in this filter tab.
-                </td>
-              </tr>
-            ) : (
-              shown.map((o) => (
-                <tr key={o.id} className="hover:bg-terminal-card/50">
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-terminal-muted">
-                    <div className="text-terminal-fg">{o.broker_order_id || o.client_order_id}</div>
-                    <div className="text-[10px]">
-                      {o.client_order_id}
-                      {o.exchange_order_id ? ` · Ex:${o.exchange_order_id}` : ''}
-                      {o.algo_id ? ` · Algo:${o.algo_id}` : ''}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 font-semibold text-terminal-fg">
-                    {o.trading_symbol}
-                    <div className="text-[10px] text-amber-500">
-                      {o.execution_mode} · {o.product || 'MIS'} · {o.exchange}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span className={o.transaction_type === 'BUY' ? 'text-emerald-500 font-bold' : 'text-red-500 font-bold'}>
-                      {o.transaction_type}
-                    </span>
-                    <div className="text-[10px] text-terminal-muted">{o.intent}</div>
-                  </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px]">
-                    <div>{o.order_type}</div>
-                    <div className="text-terminal-muted">
-                      {o.price > 0 ? `₹${o.price}` : 'MKT'}
-                      {o.trigger_price ? ` / Tr:₹${o.trigger_price}` : ''}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono">
-                    {o.filled_quantity} / {o.quantity}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-fg">
-                    {o.average_fill_price ? `₹${o.average_fill_price}` : '-'}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                        o.status === 'FULLY_FILLED'
-                          ? 'bg-emerald-500/20 text-emerald-500'
-                          : o.status === 'REJECTED' || o.status === 'UNKNOWN' || o.status === 'FAILED'
-                          ? 'bg-red-500/20 text-red-500'
-                          : 'bg-amber-500/20 text-amber-500'
-                      }`}
-                    >
-                      {o.status}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-terminal-fg max-w-xs">
-                    <div>{o.reason}</div>
-                    {o.rejection_reason && <div className="text-red-500 text-[11px]">{o.rejection_reason}</div>}
-                    {o.created_at && <div className="text-[10px] text-terminal-muted">{new Date(o.created_at).toLocaleString('en-IN')}</div>}
-                  </td>
-                  <td className="px-3 py-2.5 text-right space-x-1 whitespace-nowrap">
-                    {['PENDING', 'SUBMITTED', 'ACKNOWLEDGED', 'PARTIALLY_FILLED'].includes(o.status) && (
-                      <>
-                        <button
-                          onClick={() =>
-                            setEditing({
-                              order: o,
-                              price: String(o.price || ''),
-                              trigger: String(o.trigger_price || ''),
-                              qty: String(o.quantity),
-                            })
-                          }
-                          className="px-2 py-1 rounded bg-terminal-card border border-terminal-border text-terminal-fg text-[11px]"
-                        >
-                          Modify
-                        </button>
-                        <button onClick={() => cancel(o)} className="px-2 py-1 rounded bg-red-600 text-white text-[11px]">
-                          Cancel
-                        </button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={columns}
+        data={shown}
+        rowKey={(o) => o.id}
+        loading={loading && orders.length === 0}
+        exportFileName="tradepulse-orders.csv"
+        emptyState={
+          <EmptyState
+            icon={<ListOrdered className="w-5 h-5" />}
+            title="No orders in this filter"
+            description="Orders placed from Quick Ticket, Paper Desk, or Options Chain appear here."
+          />
+        }
+      />
 
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-terminal-surface border border-terminal-border p-4 space-y-3 text-xs">
-            <h3 className="text-sm font-bold text-terminal-fg">Modify Order: {editing.order.trading_symbol}</h3>
-            <div>
-              <label className="text-terminal-muted block mb-1">Price (₹)</label>
-              <input type="number" step="0.05" value={editing.price} onChange={(e) => setEditing({ ...editing, price: e.target.value })} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border font-mono" />
-            </div>
-            <div>
-              <label className="text-terminal-muted block mb-1">Trigger Price (₹)</label>
-              <input type="number" step="0.05" value={editing.trigger} onChange={(e) => setEditing({ ...editing, trigger: e.target.value })} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border font-mono" />
-            </div>
-            <div>
-              <label className="text-terminal-muted block mb-1">Quantity</label>
-              <input type="number" value={editing.qty} onChange={(e) => setEditing({ ...editing, qty: e.target.value })} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border font-mono" />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setEditing(null)} className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border">Cancel</button>
-              <button onClick={saveModify} className="px-3 py-1.5 rounded bg-blue-600 text-white font-semibold">Confirm Modify</button>
+      <Sheet
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        title={`Modify Order: ${editing?.order.trading_symbol || ''}`}
+        subtitle={editing?.order.client_order_id}
+      >
+        {editing && (
+          <div className="space-y-4">
+            <Input
+              label="Price (₹)"
+              type="number"
+              step="0.05"
+              mono
+              value={editing.price}
+              onChange={(e) => setEditing({ ...editing, price: e.target.value })}
+            />
+            <Input
+              label="Trigger Price (₹)"
+              type="number"
+              step="0.05"
+              mono
+              value={editing.trigger}
+              onChange={(e) => setEditing({ ...editing, trigger: e.target.value })}
+            />
+            <Input
+              label="Quantity"
+              type="number"
+              mono
+              value={editing.qty}
+              onChange={(e) => setEditing({ ...editing, qty: e.target.value })}
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
+              <Button variant="primary" onClick={saveModify}>Confirm Modify</Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Sheet>
     </div>
   );
 };

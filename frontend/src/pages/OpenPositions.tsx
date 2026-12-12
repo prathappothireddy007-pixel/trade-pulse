@@ -2,28 +2,52 @@ import React, { useState } from 'react';
 import { Briefcase } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
-import { ConfirmModal } from '../components/common/ConfirmModal';
 import { PositionItem } from '../types';
+import { compactInr, inr, signClass } from '../lib/format';
+import {
+  Badge,
+  Button,
+  Card,
+  CardSkeleton,
+  DataTable,
+  DataTableColumn,
+  EmptyState,
+  Input,
+  PageHeader,
+  Sheet,
+  StatTile,
+  toast,
+} from '../components/ui';
 
 export const OpenPositions: React.FC = () => {
-  const { portfolioSummary, refreshCoreData } = useAppStore();
+  const { portfolioSummary, refreshCoreData, lastFilledPositionId } = useAppStore();
   const [closingTarget, setClosingTarget] = useState<PositionItem | null>(null);
   const [partialQty, setPartialQty] = useState<string>('');
   const [editingPos, setEditingPos] = useState<PositionItem | null>(null);
   const [slInput, setSlInput] = useState('');
   const [tgtInput, setTgtInput] = useState('');
-  const [editError, setEditError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const openPositions: PositionItem[] = portfolioSummary?.open_positions || [];
   const closedPositions: PositionItem[] = portfolioSummary?.closed_positions || [];
+  const totalUnrealized = openPositions.reduce((s, p) => s + Number(p.unrealized_pnl || 0), 0);
+  const totalRealized = closedPositions.reduce((s, p) => s + Number(p.realized_pnl || 0), 0);
 
   const handleClose = async (pos: PositionItem) => {
-    const q = partialQty ? Number(partialQty) : pos.quantity;
-    const qp = q > 0 && q < pos.quantity ? `&quantity=${q}` : '';
-    await apiRequest(`/api/trading/positions/${pos.id}/close?confirm=true${qp}`, { method: 'POST' });
-    setClosingTarget(null);
-    setPartialQty('');
-    await refreshCoreData();
+    setBusy(true);
+    try {
+      const q = partialQty ? Number(partialQty) : pos.quantity;
+      const qp = q > 0 && q < pos.quantity ? `&quantity=${q}` : '';
+      await apiRequest(`/api/trading/positions/${pos.id}/close?confirm=true${qp}`, { method: 'POST' });
+      toast.success(`Exit submitted for ${pos.trading_symbol} (${q} qty).`);
+      setClosingTarget(null);
+      setPartialQty('');
+      await refreshCoreData();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const formatDuration = (openedAt?: string) => {
@@ -35,7 +59,7 @@ export const OpenPositions: React.FC = () => {
 
   const saveSlTarget = async () => {
     if (!editingPos) return;
-    setEditError(null);
+    setBusy(true);
     try {
       await apiRequest(`/api/trading/positions/${editingPos.id}`, {
         method: 'PATCH',
@@ -44,190 +68,230 @@ export const OpenPositions: React.FC = () => {
           target_price: tgtInput ? Number(tgtInput) : null,
         }),
       });
+      toast.success(`Updated SL/Target for ${editingPos.trading_symbol}.`);
       setEditingPos(null);
       await refreshCoreData();
     } catch (err: any) {
-      setEditError(err.message);
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
+  const openCols: DataTableColumn<PositionItem>[] = [
+    {
+      key: 'symbol',
+      header: 'Instrument',
+      sortValue: (p) => p.trading_symbol,
+      csvValue: (p) => p.trading_symbol,
+      render: (p) => (
+        <div>
+          <div className="font-semibold text-terminal-fg">{p.trading_symbol}</div>
+          <div className="text-2xs text-terminal-muted">{p.contract_type} · {p.exchange}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'side',
+      header: 'Side / Qty',
+      csvValue: (p) => `${p.side} ${p.quantity}`,
+      render: (p) => (
+        <span className="tp-num">
+          <Badge variant={p.side === 'LONG' ? 'bull' : 'bear'}>{p.side}</Badge> · {p.quantity}
+        </span>
+      ),
+    },
+    {
+      key: 'entry',
+      header: 'Entry',
+      numeric: true,
+      sortValue: (p) => p.entry_price,
+      csvValue: (p) => p.entry_price,
+      render: (p) => inr(p.entry_price),
+    },
+    {
+      key: 'ltp',
+      header: 'LTP',
+      numeric: true,
+      sortValue: (p) => p.current_price,
+      csvValue: (p) => p.current_price,
+      render: (p) => <span className="font-semibold text-terminal-fg">{inr(p.current_price)}</span>,
+    },
+    {
+      key: 'protection',
+      header: 'SL / Target',
+      numeric: true,
+      render: (p) => (
+        <div className="tp-num">
+          <span className="text-bear">{p.stop_loss ? inr(p.stop_loss) : '-'}</span> /{' '}
+          <span className="text-bull">{p.target_price ? inr(p.target_price) : '-'}</span>
+        </div>
+      ),
+    },
+    {
+      key: 'duration',
+      header: 'Notional / Dur',
+      numeric: true,
+      hideMobile: true,
+      render: (p) => (
+        <div className="tp-num text-terminal-muted">
+          <div>{compactInr(p.entry_price * p.quantity)}</div>
+          <div className="text-2xs">{formatDuration(p.opened_at)}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'pnl',
+      header: 'Unrealized P&L',
+      numeric: true,
+      sortValue: (p) => p.unrealized_pnl,
+      csvValue: (p) => p.unrealized_pnl,
+      render: (p) => <span className={signClass(p.unrealized_pnl)}>{inr(p.unrealized_pnl)}</span>,
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (p) => (
+        <div className="inline-flex gap-1.5 whitespace-nowrap">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setEditingPos(p);
+              setSlInput(String(p.stop_loss || ''));
+              setTgtInput(String(p.target_price || ''));
+            }}
+          >
+            Edit SL/Tgt
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={() => {
+              setPartialQty(String(p.quantity));
+              setClosingTarget(p);
+            }}
+          >
+            Exit
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const closedCols: DataTableColumn<PositionItem>[] = [
+    { key: 'symbol', header: 'Instrument', sortValue: (p) => p.trading_symbol, csvValue: (p) => p.trading_symbol, render: (p) => <span className="font-semibold">{p.trading_symbol}</span> },
+    { key: 'qty', header: 'Qty', numeric: true, csvValue: (p) => p.quantity, render: (p) => p.quantity },
+    { key: 'entry', header: 'Entry', numeric: true, csvValue: (p) => p.entry_price, render: (p) => inr(p.entry_price) },
+    { key: 'exit', header: 'Exit', numeric: true, csvValue: (p) => p.exit_price ?? '-', render: (p) => (p.exit_price ? inr(p.exit_price) : '-') },
+    { key: 'charges', header: 'Charges', numeric: true, csvValue: (p) => p.charges, render: (p) => <span className="text-terminal-muted">{inr(p.charges)}</span> },
+    { key: 'pnl', header: 'Net Realized P&L', numeric: true, sortValue: (p) => p.realized_pnl, csvValue: (p) => p.realized_pnl, render: (p) => <span className={signClass(p.realized_pnl)}>{inr(p.realized_pnl)}</span> },
+    { key: 'reason', header: 'Exit Reason', csvValue: (p) => p.exit_reason, render: (p) => <span className="text-terminal-muted">{p.exit_reason}</span> },
+  ];
+
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-          <Briefcase className="w-5 h-5 text-emerald-500" /> Open & Closed Positions
-        </h1>
-        <p className="text-xs text-terminal-muted">
-          Live mark-to-market tracking with automatic stop-loss, trailing stop-loss, and target protection.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Open & Closed Positions"
+        icon={<Briefcase className="w-5 h-5" />}
+        subtitle="Live mark-to-market tracking with automatic stop-loss, trailing stop-loss, and target protection."
+      />
 
-      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-        <div className="px-4 py-2.5 border-b border-terminal-border text-sm font-semibold text-terminal-fg">
-          Open Positions ({openPositions.length})
+      {!portfolioSummary ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
         </div>
-        <table className="w-full text-xs text-left">
-          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
-            <tr>
-              <th className="px-3 py-2">Instrument</th>
-              <th className="px-3 py-2">Side / Qty</th>
-              <th className="px-3 py-2 text-right">Entry</th>
-              <th className="px-3 py-2 text-right">LTP</th>
-              <th className="px-3 py-2 text-right">Stop-Loss / Target</th>
-              <th className="px-3 py-2 text-right">Margin / Dur</th>
-              <th className="px-3 py-2 text-right">Unrealized P&L</th>
-              <th className="px-3 py-2">Strategy / Mode</th>
-              <th className="px-3 py-2 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-terminal-border/60">
-            {openPositions.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="px-4 py-6 text-center text-terminal-muted">
-                  No open positions right now.
-                </td>
-              </tr>
-            ) : (
-              openPositions.map((p) => (
-                <tr key={p.id} className="hover:bg-terminal-card/50">
-                  <td className="px-3 py-2.5 font-semibold text-terminal-fg">
-                    {p.trading_symbol}
-                    <div className="text-[10px] text-terminal-muted">{p.contract_type} · {p.exchange}</div>
-                  </td>
-                  <td className="px-3 py-2.5 font-mono">
-                    <span className={p.side === 'LONG' ? 'text-emerald-500' : 'text-red-500'}>{p.side}</span> · {p.quantity}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono">₹{p.entry_price}</td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-fg">₹{p.current_price}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">
-                    <span className="text-red-500">₹{p.stop_loss ?? '-'}</span> /{' '}
-                    <span className="text-emerald-500">₹{p.target_price ?? '-'}</span>
-                    <div className="text-[9px] text-terminal-muted">{p.protection_mode || 'BACKEND_MONITORED'}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
-                    <div>₹{(p.entry_price * p.quantity).toLocaleString('en-IN')}</div>
-                    <div className="text-[10px]">{formatDuration(p.opened_at)}</div>
-                  </td>
-                  <td className={`px-3 py-2.5 text-right font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                    ₹{p.unrealized_pnl.toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-3 py-2.5 text-terminal-fg">
-                    {p.strategy_name}
-                    <div className="text-[10px] text-amber-500">{p.execution_mode}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right space-x-1.5 whitespace-nowrap">
-                    <button
-                      onClick={() => {
-                        setEditingPos(p);
-                        setEditError(null);
-                        setSlInput(String(p.stop_loss || ''));
-                        setTgtInput(String(p.target_price || ''));
-                      }}
-                      className="px-2 py-1 rounded bg-terminal-card border border-terminal-border text-terminal-fg"
-                    >
-                      Edit SL/Tgt
-                    </button>
-                    <button
-                      onClick={() => {
-                        setPartialQty(String(p.quantity));
-                        setClosingTarget(p);
-                      }}
-                      className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-semibold"
-                    >
-                      Exit
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {editingPos && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-terminal-surface border border-terminal-border p-4 space-y-3 text-xs">
-            <h3 className="text-sm font-bold text-terminal-fg">Modify SL / Target: {editingPos.trading_symbol}</h3>
-            <div>
-              <label className="text-terminal-muted block mb-1">Stop-Loss (₹)</label>
-              <input type="number" step="0.05" value={slInput} onChange={(e) => setSlInput(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-            </div>
-            <div>
-              <label className="text-terminal-muted block mb-1">Target Price (₹)</label>
-              <input type="number" step="0.05" value={tgtInput} onChange={(e) => setTgtInput(e.target.value)} className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-            </div>
-            {editError && <div className="p-2 rounded bg-red-500/15 border border-red-500/40 text-red-400">{editError}</div>}
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setEditingPos(null)} className="px-3 py-1.5 rounded bg-terminal-card border border-terminal-border text-terminal-fg">Cancel</button>
-              <button onClick={saveSlTarget} className="px-3 py-1.5 rounded bg-blue-600 text-white font-semibold">Save</button>
-            </div>
-          </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatTile label="Open Positions" value={String(openPositions.length)} />
+          <StatTile label="Unrealized P&L" value={inr(totalUnrealized)} accent={totalUnrealized >= 0 ? 'bull' : 'bear'} />
+          <StatTile label="Closed Trades" value={String(closedPositions.length)} />
+          <StatTile label="Realized P&L" value={inr(totalRealized)} accent={totalRealized >= 0 ? 'bull' : 'bear'} />
         </div>
       )}
 
-      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-        <div className="px-4 py-2.5 border-b border-terminal-border text-sm font-semibold text-terminal-fg">
-          Closed Positions ({closedPositions.length})
-        </div>
-        <table className="w-full text-xs text-left">
-          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
-            <tr>
-              <th className="px-3 py-2">Instrument</th>
-              <th className="px-3 py-2">Qty</th>
-              <th className="px-3 py-2 text-right">Entry</th>
-              <th className="px-3 py-2 text-right">Exit</th>
-              <th className="px-3 py-2 text-right">Charges</th>
-              <th className="px-3 py-2 text-right">Net Realized P&L</th>
-              <th className="px-3 py-2">Exit Reason</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-terminal-border/60">
-            {closedPositions.map((p) => (
-              <tr key={p.id}>
-                <td className="px-3 py-2 font-semibold text-terminal-fg">{p.trading_symbol}</td>
-                <td className="px-3 py-2 font-mono">{p.quantity}</td>
-                <td className="px-3 py-2 text-right font-mono">₹{p.entry_price}</td>
-                <td className="px-3 py-2 text-right font-mono">₹{p.exit_price ?? '-'}</td>
-                <td className="px-3 py-2 text-right font-mono text-terminal-muted">₹{p.charges}</td>
-                <td className={`px-3 py-2 text-right font-mono font-bold ${p.realized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                  ₹{p.realized_pnl.toLocaleString('en-IN')}
-                </td>
-                <td className="px-3 py-2 text-terminal-muted">{p.exit_reason}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {closingTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-terminal-surface border border-red-500/50 p-4 space-y-3 text-xs">
-            <h3 className="text-sm font-bold text-red-400">Confirm Exit: {closingTarget.trading_symbol}</h3>
-            <p className="text-terminal-muted">
-              Open quantity: <strong>{closingTarget.quantity}</strong> ({closingTarget.execution_mode}). Position remains open until execution is confirmed.
-            </p>
-            <div>
-              <label className="text-terminal-muted block mb-1">Exit Quantity (Full or Partial Exit)</label>
-              <input
-                type="number"
-                min={1}
-                max={closingTarget.quantity}
-                value={partialQty}
-                onChange={(e) => setPartialQty(e.target.value)}
-                className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border font-mono text-terminal-fg"
+      <Card title={`Open Positions (${openPositions.length})`} padding="none">
+        <div className="p-3">
+          <DataTable
+            columns={openCols}
+            data={openPositions}
+            rowKey={(p) => p.id}
+            highlightRowKey={lastFilledPositionId}
+            exportFileName="tradepulse-open-positions.csv"
+            emptyState={
+              <EmptyState
+                icon={<Briefcase className="w-5 h-5" />}
+                title="No open positions right now"
+                description="Place a simulated or authorized order to monitor live mark-to-market positions."
               />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setClosingTarget(null)} className="px-3 py-1.5 rounded bg-terminal-card border border-terminal-border text-terminal-fg">
-                Cancel
-              </button>
-              <button onClick={() => handleClose(closingTarget)} className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 text-white font-bold">
-                Confirm Exit ({partialQty || closingTarget.quantity} qty)
-              </button>
-            </div>
+            }
+          />
+        </div>
+      </Card>
+
+      <Card title={`Closed Positions (${closedPositions.length})`} padding="none">
+        <div className="p-3">
+          <DataTable
+            columns={closedCols}
+            data={closedPositions}
+            rowKey={(p) => p.id}
+            exportFileName="tradepulse-closed-positions.csv"
+            emptyState={
+              <EmptyState
+                icon={<Briefcase className="w-5 h-5" />}
+                title="No closed trades yet"
+                description="Exited positions and net realized P&L after charges will be logged here."
+              />
+            }
+          />
+        </div>
+      </Card>
+
+      <Sheet
+        open={Boolean(editingPos)}
+        onClose={() => setEditingPos(null)}
+        title={`Modify SL / Target: ${editingPos?.trading_symbol || ''}`}
+      >
+        <div className="space-y-4">
+          <Input label="Stop-Loss (₹)" type="number" step="0.05" mono value={slInput} onChange={(e) => setSlInput(e.target.value)} />
+          <Input label="Target Price (₹)" type="number" step="0.05" mono value={tgtInput} onChange={(e) => setTgtInput(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setEditingPos(null)}>Cancel</Button>
+            <Button variant="primary" loading={busy} onClick={saveSlTarget}>Save</Button>
           </div>
         </div>
-      )}
+      </Sheet>
+
+      <Sheet
+        open={Boolean(closingTarget)}
+        onClose={() => setClosingTarget(null)}
+        title={`Confirm Exit: ${closingTarget?.trading_symbol || ''}`}
+        subtitle={closingTarget ? `Open qty: ${closingTarget.quantity} (${closingTarget.execution_mode})` : undefined}
+      >
+        {closingTarget && (
+          <div className="space-y-4 text-xs">
+            <p className="text-terminal-muted leading-relaxed">
+              Positions remain marked open until the exit fill is confirmed by the execution engine.
+            </p>
+            <Input
+              label="Exit Quantity (Full or Partial)"
+              type="number"
+              min={1}
+              max={closingTarget.quantity}
+              mono
+              value={partialQty}
+              onChange={(e) => setPartialQty(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setClosingTarget(null)}>Cancel</Button>
+              <Button variant="danger" loading={busy} onClick={() => handleClose(closingTarget)}>
+                Confirm Exit ({partialQty || closingTarget.quantity} qty)
+              </Button>
+            </div>
+          </div>
+        )}
+      </Sheet>
     </div>
   );
 };

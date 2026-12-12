@@ -1,9 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createChart, IChartApi, ISeriesApi, LineStyle, SeriesMarker, Time } from 'lightweight-charts';
-import { Camera, Maximize2, Minimize2, Plus, Trash2, SlidersHorizontal } from 'lucide-react';
+import { ColorType, createChart, IChartApi, ISeriesApi, LineStyle, SeriesMarker, Time } from 'lightweight-charts';
+import { motion } from 'framer-motion';
+import {
+  Activity,
+  AreaChart,
+  BarChart2,
+  Camera,
+  CandlestickChart,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+} from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { CandleItem, PositionItem } from '../../types';
+import { cn } from '../../lib/cn';
+import { inr } from '../../lib/format';
+import { Badge, Button, ChartSkeleton, SegmentedTabs, toast } from '../ui';
 
 interface FinancialChartProps {
   symbol: string;
@@ -15,22 +32,32 @@ interface FinancialChartProps {
   height?: number;
 }
 
-const INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
+const PRIMARY_INTERVALS = [
+  { value: '1m', label: '1m' },
+  { value: '3m', label: '3m' },
+  { value: '5m', label: '5m' },
+  { value: '15m', label: '15m' },
+  { value: '1h', label: '1h' },
+  { value: '1d', label: '1d' },
+];
+
+const ALL_INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'];
+
 const CHART_TYPES = [
-  { id: 'candlestick', label: 'Candles' },
-  { id: 'heikin_ashi', label: 'Heikin-Ashi' },
-  { id: 'ohlc', label: 'OHLC Bars' },
-  { id: 'line', label: 'Line' },
-  { id: 'area', label: 'Area' },
+  { id: 'candlestick', label: 'Candles', Icon: CandlestickChart },
+  { id: 'heikin_ashi', label: 'Heikin-Ashi', Icon: Activity },
+  { id: 'ohlc', label: 'OHLC Bars', Icon: BarChart2 },
+  { id: 'line', label: 'Line', Icon: TrendingUp },
+  { id: 'area', label: 'Area', Icon: AreaChart },
 ];
 
 const OVERLAY_OPTIONS = [
-  { id: 'EMA_9', label: 'EMA 9', type: 'EMA', params: { period: 9 }, color: '#3B82F6' },
+  { id: 'EMA_9', label: 'EMA 9', type: 'EMA', params: { period: 9 }, color: '#5B8CFF' },
   { id: 'EMA_21', label: 'EMA 21', type: 'EMA', params: { period: 21 }, color: '#F59E0B' },
   { id: 'SMA_50', label: 'SMA 50', type: 'SMA', params: { period: 50 }, color: '#A855F7' },
-  { id: 'VWAP', label: 'VWAP', type: 'VWAP', params: {}, color: '#06B6D4' },
+  { id: 'VWAP', label: 'VWAP', type: 'VWAP', params: {}, color: '#22D3EE' },
   { id: 'BOLLINGER', label: 'Bollinger (20,2)', type: 'BOLLINGER', params: { period: 20, std_dev: 2 }, color: '#EC4899' },
-  { id: 'SUPERTREND', label: 'Supertrend (10,3)', type: 'SUPERTREND', params: { period: 10, multiplier: 3 }, color: '#10B981' },
+  { id: 'SUPERTREND', label: 'Supertrend (10,3)', type: 'SUPERTREND', params: { period: 10, multiplier: 3 }, color: '#16C784' },
 ];
 
 export const FinancialChart: React.FC<FinancialChartProps> = ({
@@ -47,21 +74,34 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
   const chartRef = useRef<IChartApi | null>(null);
 
   const [candles, setCandles] = useState<CandleItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [freshness, setFreshness] = useState<any>(null);
   const [activeOverlays, setActiveOverlays] = useState<string[]>(['EMA_9', 'EMA_21', 'VWAP']);
   const [showPatterns, setShowPatterns] = useState(true);
   const [showSessionLevels, setShowSessionLevels] = useState(true);
+  const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [horizontalLines, setHorizontalLines] = useState<number[]>([]);
   const [lineInput, setLineInput] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [chartHeight, setChartHeight] = useState(height);
   const [crosshairInfo, setCrosshairInfo] = useState<CandleItem | null>(null);
+  const [hovered, setHovered] = useState(false);
   const [patterns, setPatterns] = useState<any[]>([]);
   const [rsiLatest, setRsiLatest] = useState<number | null>(null);
   const [chartEditPos, setChartEditPos] = useState<{ pos: PositionItem; sl: string; tgt: string } | null>(null);
-  const [chartTradeMsg, setChartTradeMsg] = useState<string | null>(null);
 
   const replayActive = marketStatus?.replay_active ?? false;
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleOut = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setIndicatorsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOut);
+    return () => document.removeEventListener('mousedown', handleOut);
+  }, []);
 
   const fetchChartData = async () => {
     try {
@@ -81,10 +121,13 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       }
     } catch {
       // handled
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
+    setLoading(candles.length === 0);
     fetchChartData();
     const timer = window.setInterval(() => {
       if (!document.hidden) fetchChartData();
@@ -96,26 +139,43 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
     if (!containerRef.current || candles.length === 0) return;
 
     const el = containerRef.current;
-    const h = fullscreen ? window.innerHeight - 160 : chartHeight;
+    const h = fullscreen ? Math.max(420, window.innerHeight - 170) : chartHeight;
     const isLight = theme === 'light';
+    const accentColor = isLight ? '#2563EB' : '#5B8CFF';
+    const bullColor = isLight ? '#059669' : '#16C784';
+    const bearColor = isLight ? '#DC2626' : '#F6465D';
+    const gridHorz = isLight ? 'rgba(11, 18, 32, 0.04)' : 'rgba(242, 245, 250, 0.04)';
+    const borderCol = isLight ? '#E2E8F2' : '#1E2634';
 
     const chart = createChart(el, {
       width: el.clientWidth,
       height: h,
       layout: {
-        background: { color: isLight ? '#FFFFFF' : '#0B1120' },
-        textColor: isLight ? '#334155' : '#94A3B8',
+        background: { type: ColorType.Solid, color: 'transparent' },
+        textColor: isLight ? '#5A6A80' : '#8A97AC',
         fontFamily: 'JetBrains Mono, monospace',
         fontSize: 11,
       },
-      grid: {
-        vertLines: { color: isLight ? 'rgba(203, 213, 225, 0.55)' : 'rgba(35, 48, 74, 0.45)' },
-        horzLines: { color: isLight ? 'rgba(203, 213, 225, 0.55)' : 'rgba(35, 48, 74, 0.45)' },
+      watermark: {
+        visible: true,
+        fontSize: 40,
+        horzAlign: 'center',
+        vertAlign: 'center',
+        color: isLight ? 'rgba(11, 18, 32, 0.06)' : 'rgba(242, 245, 250, 0.06)',
+        text: `${symbol} · ${interval}`,
       },
-      crosshair: { mode: 1 },
-      rightPriceScale: { borderColor: isLight ? '#CBD5E1' : '#23304A' },
+      grid: {
+        vertLines: { visible: false },
+        horzLines: { color: gridHorz },
+      },
+      crosshair: {
+        mode: 1,
+        vertLine: { color: isLight ? 'rgba(37, 99, 235, 0.35)' : 'rgba(91, 140, 255, 0.35)', width: 1, style: LineStyle.Dashed },
+        horzLine: { color: isLight ? 'rgba(37, 99, 235, 0.35)' : 'rgba(91, 140, 255, 0.35)', width: 1, style: LineStyle.Dashed },
+      },
+      rightPriceScale: { borderColor: borderCol },
       timeScale: {
-        borderColor: isLight ? '#CBD5E1' : '#23304A',
+        borderColor: borderCol,
         timeVisible: true,
         secondsVisible: false,
       },
@@ -124,44 +184,55 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
 
     let series: ISeriesApi<any>;
     if (chartType === 'line') {
-      series = chart.addLineSeries({ color: '#3B82F6', lineWidth: 2 });
+      series = chart.addLineSeries({ color: accentColor, lineWidth: 2, lastValueVisible: true, priceLineVisible: false });
       series.setData(candles.map((c) => ({ time: c.time as Time, value: c.close })));
     } else if (chartType === 'area') {
       series = chart.addAreaSeries({
-        lineColor: '#3B82F6',
-        topColor: 'rgba(59, 130, 246, 0.35)',
-        bottomColor: 'rgba(59, 130, 246, 0.02)',
+        lineColor: accentColor,
+        topColor: isLight ? 'rgba(37, 99, 235, 0.28)' : 'rgba(91, 140, 255, 0.3)',
+        bottomColor: 'rgba(91, 140, 255, 0.01)',
+        lastValueVisible: true,
+        priceLineVisible: false,
       });
       series.setData(candles.map((c) => ({ time: c.time as Time, value: c.close })));
     } else if (chartType === 'ohlc') {
-      series = chart.addBarSeries({ upColor: '#10B981', downColor: '#EF4444' });
-      series.setData(
-        candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close }))
-      );
+      series = chart.addBarSeries({ upColor: bullColor, downColor: bearColor, priceLineVisible: false });
+      series.setData(candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close })));
     } else {
       series = chart.addCandlestickSeries({
-        upColor: '#10B981',
-        downColor: '#EF4444',
-        borderUpColor: '#10B981',
-        borderDownColor: '#EF4444',
-        wickUpColor: '#10B981',
-        wickDownColor: '#EF4444',
+        upColor: bullColor,
+        downColor: bearColor,
+        borderUpColor: bullColor,
+        borderDownColor: bearColor,
+        wickUpColor: bullColor,
+        wickDownColor: bearColor,
+        priceLineVisible: false,
       });
-      series.setData(
-        candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close }))
-      );
+      series.setData(candles.map((c) => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close })));
+    }
+
+    const lastCandle = candles[candles.length - 1];
+    if (lastCandle) {
+      series.createPriceLine({
+        price: lastCandle.close,
+        color: accentColor,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: 'LTP',
+      });
     }
 
     const volSeries = chart.addHistogramSeries({
       priceFormat: { type: 'volume' },
       priceScaleId: '',
     });
-    volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.83, bottom: 0 } });
     volSeries.setData(
       candles.map((c) => ({
         time: c.time as Time,
         value: c.volume,
-        color: c.close >= c.open ? 'rgba(16, 185, 129, 0.28)' : 'rgba(239, 68, 68, 0.28)',
+        color: c.close >= c.open ? 'rgba(22, 199, 132, 0.28)' : 'rgba(246, 70, 93, 0.28)',
       }))
     );
 
@@ -172,7 +243,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
         .map((p) => ({
           time: p.time as Time,
           position: p.bias === 'BEARISH' ? 'aboveBar' : 'belowBar',
-          color: p.bias === 'BULLISH' ? '#10B981' : p.bias === 'BEARISH' ? '#EF4444' : '#F59E0B',
+          color: p.bias === 'BULLISH' ? bullColor : p.bias === 'BEARISH' ? bearColor : '#F59E0B',
           shape: p.bias === 'BULLISH' ? 'arrowUp' : p.bias === 'BEARISH' ? 'arrowDown' : 'circle',
           text: p.pattern,
         }));
@@ -191,16 +262,16 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
     }
 
     horizontalLines.forEach((lvl, idx) => {
-      series.createPriceLine({ price: lvl, color: '#38BDF8', lineWidth: 1, lineStyle: LineStyle.Solid, title: `S/R #${idx + 1}` });
+      series.createPriceLine({ price: lvl, color: '#22D3EE', lineWidth: 1, lineStyle: LineStyle.Solid, title: `S/R #${idx + 1}` });
     });
 
     openPositions
       .filter((p) => p.underlying_symbol === symbol || p.trading_symbol === symbol)
       .forEach((p) => {
         if (p.trading_symbol === symbol) {
-          series.createPriceLine({ price: p.entry_price, color: '#3B82F6', lineWidth: 1, lineStyle: LineStyle.Solid, title: `Entry ${p.side}` });
-          if (p.stop_loss) series.createPriceLine({ price: p.stop_loss, color: '#EF4444', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'SL' });
-          if (p.target_price) series.createPriceLine({ price: p.target_price, color: '#10B981', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'Target' });
+          series.createPriceLine({ price: p.entry_price, color: accentColor, lineWidth: 1, lineStyle: LineStyle.Solid, title: `Entry ${p.side}` });
+          if (p.stop_loss) series.createPriceLine({ price: p.stop_loss, color: bearColor, lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'SL' });
+          if (p.target_price) series.createPriceLine({ price: p.target_price, color: bullColor, lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'Target' });
         }
       });
 
@@ -279,7 +350,7 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       window.removeEventListener('resize', handleResize);
       chart.remove();
     };
-  }, [candles, chartType, activeOverlays, showPatterns, showSessionLevels, horizontalLines, fullscreen, chartHeight, theme]);
+  }, [candles, chartType, activeOverlays, showPatterns, showSessionLevels, horizontalLines, fullscreen, chartHeight, theme, symbol, interval]);
 
   const exportScreenshot = () => {
     if (!chartRef.current) return;
@@ -289,237 +360,253 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
     a.href = url;
     a.download = `${symbol}_${interval}_chart.png`;
     a.click();
+    toast.success(`Exported ${symbol} (${interval}) chart PNG`);
   };
 
   const toggleOverlay = (id: string) => {
     setActiveOverlays((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const latestCandle = candles[candles.length - 1];
+  const isPrimaryTf = PRIMARY_INTERVALS.some((t) => t.value === interval);
+
   return (
     <div
-      className={`rounded-xl border border-terminal-border bg-terminal-surface overflow-hidden ${
-        fullscreen ? 'fixed inset-3 z-50 flex flex-col' : ''
-      }`}
+      className={cn(
+        'tp-card overflow-hidden flex flex-col',
+        fullscreen && 'fixed inset-3 z-50 bg-terminal-surface shadow-card-hover'
+      )}
     >
-      {/* Toolbar */}
-      <div className="px-3 py-2 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 bg-terminal-card">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-bold text-terminal-fg">{symbol}</span>
-          <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-500 text-[11px] font-mono font-semibold">
-            {interval}
-          </span>
-          {freshness && (
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                !replayActive
-                  ? 'bg-terminal-bg text-terminal-muted border border-terminal-border'
-                  : freshness.is_fresh
-                  ? 'bg-emerald-500/15 text-emerald-500'
-                  : 'bg-red-500/20 text-red-500'
-              }`}
-            >
-              {!replayActive ? 'Session closed - replay paused' : `${freshness.status} (${freshness.provider})`}
-            </span>
-          )}
-
-          {/* Intervals */}
-          <div className="flex flex-wrap items-center gap-0.5 bg-terminal-bg p-0.5 rounded-lg border border-terminal-border">
-            {INTERVALS.map((tf) => (
-              <button
-                key={tf}
-                onClick={() => onIntervalChange(tf)}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono ${
-                  interval === tf ? 'bg-blue-600 text-white font-semibold' : 'text-terminal-muted hover:text-terminal-fg'
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
+      {/* Clean Chart Toolbar */}
+      <div className="px-3.5 py-2.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 bg-terminal-card/50">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-sm font-bold text-terminal-fg">{symbol}</span>
+            {latestCandle && (
+              <span className="inline-flex items-center gap-1.5 tp-num text-xs font-semibold text-terminal-fg">
+                <span
+                  className={cn(
+                    'w-1.5 h-1.5 rounded-full shrink-0',
+                    replayActive ? 'bg-bull text-bull tp-pulse-dot' : 'bg-terminal-muted'
+                  )}
+                />
+                {inr(latestCandle.close)}
+              </span>
+            )}
+            {freshness && (
+              <Badge variant={!replayActive ? 'neutral' : freshness.is_fresh ? 'bull' : 'bear'}>
+                {!replayActive ? 'Session closed - replay paused' : freshness.provider}
+              </Badge>
+            )}
           </div>
 
+          <SegmentedTabs
+            layoutId="chart-tf-tabs"
+            options={PRIMARY_INTERVALS}
+            value={isPrimaryTf ? interval : ''}
+            onChange={onIntervalChange}
+            size="sm"
+          />
+
           <select
-            value={chartType}
-            onChange={(e) => onChartTypeChange(e.target.value)}
-            className="px-2 py-1 rounded-lg bg-terminal-bg border border-terminal-border text-xs text-terminal-fg"
+            aria-label="More chart intervals"
+            value={interval}
+            onChange={(e) => onIntervalChange(e.target.value)}
+            className="h-7 px-2 rounded-md bg-terminal-bg border border-terminal-border text-2xs tp-num text-terminal-fg cursor-pointer"
           >
-            {CHART_TYPES.map((ct) => (
-              <option key={ct.id} value={ct.id}>
-                {ct.label}
+            {ALL_INTERVALS.map((tf) => (
+              <option key={tf} value={tf}>
+                {tf}
               </option>
             ))}
           </select>
+
+          <div className="hidden sm:flex items-center p-0.5 rounded-lg bg-terminal-bg border border-terminal-border gap-0.5">
+            {CHART_TYPES.map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                title={label}
+                onClick={() => onChartTypeChange(id)}
+                className={cn(
+                  'p-1.5 rounded-md transition-colors cursor-pointer',
+                  chartType === id ? 'bg-terminal-card-hi text-accent' : 'text-terminal-muted hover:text-terminal-fg'
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" />
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            variant="success"
+            size="sm"
             onClick={() => openOrderTicket({ symbol, side: 'BUY', intent: 'OPEN_LONG', price: crosshairInfo?.close })}
-            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold"
           >
             Buy
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
             onClick={() => openOrderTicket({ symbol, side: 'SELL', intent: 'CLOSE_LONG', price: crosshairInfo?.close })}
-            className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold"
           >
             Sell
-          </button>
-          <button
-            onClick={() => setShowPatterns((v) => !v)}
-            className={`px-2 py-1 rounded text-[11px] border ${
-              showPatterns ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'border-terminal-border text-terminal-muted'
-            }`}
-          >
-            Patterns
-          </button>
-          <button
-            onClick={() => setShowSessionLevels((v) => !v)}
-            className={`px-2 py-1 rounded text-[11px] border ${
-              showSessionLevels ? 'bg-amber-500/15 border-amber-500/40 text-amber-500' : 'border-terminal-border text-terminal-muted'
-            }`}
-          >
-            Session H/L
-          </button>
-          <button
-            onClick={exportScreenshot}
-            className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
-            title="Export Chart PNG"
-          >
+          </Button>
+
+          {/* Indicators & Drawing Popover */}
+          <div ref={popoverRef} className="relative">
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Layers className="w-3.5 h-3.5" />}
+              onClick={() => setIndicatorsOpen((o) => !o)}
+            >
+              Indicators ({activeOverlays.length})
+            </Button>
+
+            {indicatorsOpen && (
+              <div className="absolute right-0 mt-1.5 z-50 w-72 rounded-xl bg-terminal-surface border border-terminal-border-hi shadow-card-hover p-3 space-y-3 text-xs">
+                <div>
+                  <div className="tp-label mb-1.5">Overlays &amp; Studies</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OVERLAY_OPTIONS.map((o) => {
+                      const active = activeOverlays.includes(o.id);
+                      return (
+                        <button
+                          key={o.id}
+                          type="button"
+                          onClick={() => toggleOverlay(o.id)}
+                          className={cn(
+                            'px-2 py-1 rounded-md border text-2xs transition cursor-pointer inline-flex items-center gap-1.5',
+                            active ? 'bg-terminal-card-hi border-accent/50 text-terminal-fg font-semibold' : 'border-terminal-border text-terminal-muted hover:text-terminal-fg'
+                          )}
+                        >
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: o.color }} />
+                          {o.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-terminal-border">
+                  <button
+                    type="button"
+                    onClick={() => setShowPatterns((v) => !v)}
+                    className={cn(
+                      'px-2 py-1 rounded-md border text-2xs cursor-pointer',
+                      showPatterns ? 'bg-bull/15 border-bull/40 text-bull font-semibold' : 'border-terminal-border text-terminal-muted'
+                    )}
+                  >
+                    Patterns
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSessionLevels((v) => !v)}
+                    className={cn(
+                      'px-2 py-1 rounded-md border text-2xs cursor-pointer',
+                      showSessionLevels ? 'bg-warn/15 border-warn/40 text-warn font-semibold' : 'border-terminal-border text-terminal-muted'
+                    )}
+                  >
+                    Session H/L &amp; ORB
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-terminal-border space-y-1.5">
+                  <div className="tp-label">Horizontal S/R Price Line</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      value={lineInput}
+                      onChange={(e) => setLineInput(e.target.value)}
+                      placeholder="Price..."
+                      className="h-7 flex-1 px-2 rounded-md bg-terminal-bg border border-terminal-border text-xs tp-num text-terminal-fg"
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => {
+                        const v = parseFloat(lineInput);
+                        if (!isNaN(v) && v > 0) {
+                          setHorizontalLines((p) => [...p, v]);
+                          setLineInput('');
+                        }
+                      }}
+                    >
+                      <Plus className="w-3 h-3" />
+                    </Button>
+                    {horizontalLines.length > 0 && (
+                      <Button size="sm" variant="ghost" aria-label="Clear drawings" onClick={() => setHorizontalLines([])}>
+                        <Trash2 className="w-3.5 h-3.5 text-bear" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <Button variant="secondary" size="sm" aria-label="Export Chart PNG" onClick={exportScreenshot}>
             <Camera className="w-3.5 h-3.5" />
-          </button>
+          </Button>
           {!fullscreen && (
-            <button
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Resize Chart Height"
               onClick={() => setChartHeight((h) => (h >= 600 ? 420 : h + 90))}
-              className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
-              title="Resize Chart Height"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-            </button>
+            </Button>
           )}
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Toggle Fullscreen Chart"
             onClick={() => setFullscreen((f) => !f)}
-            className="p-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-terminal-fg"
-            title="Toggle Fullscreen Chart"
           >
             {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-          </button>
+          </Button>
         </div>
       </div>
-
-      {/* Indicator Pills + Drawing */}
-      <div className="px-3 py-1.5 border-b border-terminal-border flex flex-wrap items-center justify-between gap-2 text-[11px] bg-terminal-bg">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {OVERLAY_OPTIONS.map((o) => {
-            const active = activeOverlays.includes(o.id);
-            return (
-              <button
-                key={o.id}
-                onClick={() => toggleOverlay(o.id)}
-                className={`px-2 py-0.5 rounded border transition ${
-                  active ? 'bg-terminal-card text-terminal-fg border-blue-500/50' : 'text-terminal-muted border-terminal-border hover:text-terminal-fg'
-                }`}
-              >
-                <span className="inline-block w-2 h-2 rounded-full mr-1" style={{ backgroundColor: o.color }} />
-                {o.label}
-              </button>
-            );
-          })}
-          {rsiLatest !== null && (
-            <span className="px-2 py-0.5 rounded bg-terminal-card border border-terminal-border font-mono text-terminal-fg">
-              RSI(14): <strong className={rsiLatest > 70 ? 'text-red-500' : rsiLatest < 30 ? 'text-emerald-500' : 'text-blue-500'}>{rsiLatest.toFixed(1)}</strong>
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          <input
-            type="number"
-            value={lineInput}
-            onChange={(e) => setLineInput(e.target.value)}
-            placeholder="Draw S/R price..."
-            className="w-28 px-2 py-0.5 rounded bg-terminal-surface border border-terminal-border text-xs font-mono text-terminal-fg"
-          />
-          <button
-            onClick={() => {
-              const v = parseFloat(lineInput);
-              if (!isNaN(v) && v > 0) {
-                setHorizontalLines((p) => [...p, v]);
-                setLineInput('');
-              }
-            }}
-            className="p-1 rounded bg-blue-600 text-white"
-            title="Add Horizontal Level"
-          >
-            <Plus className="w-3 h-3" />
-          </button>
-          {horizontalLines.length > 0 && (
-            <button
-              onClick={() => setHorizontalLines([])}
-              className="p-1 rounded bg-terminal-card text-red-500"
-              title="Clear Drawings"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* OHLCV Readout */}
-      {crosshairInfo && (
-        <div className="px-3 py-1 bg-terminal-bg border-b border-terminal-border flex flex-wrap items-center gap-4 text-[11px] font-mono text-terminal-muted">
-          <span>
-            O <strong className="text-terminal-fg">{crosshairInfo.open}</strong>
-          </span>
-          <span>
-            H <strong className="text-emerald-500">{crosshairInfo.high}</strong>
-          </span>
-          <span>
-            L <strong className="text-red-500">{crosshairInfo.low}</strong>
-          </span>
-          <span>
-            C <strong className={crosshairInfo.close >= crosshairInfo.open ? 'text-emerald-500' : 'text-red-500'}>{crosshairInfo.close}</strong>
-          </span>
-          <span>
-            Vol <strong className="text-terminal-fg">{crosshairInfo.volume.toLocaleString('en-IN')}</strong>
-          </span>
-          <span className={!replayActive ? 'text-terminal-muted' : crosshairInfo.is_completed ? 'text-terminal-muted' : 'text-amber-500 font-semibold'}>
-            {!replayActive
-              ? 'Session closed - replay paused'
-              : crosshairInfo.is_completed
-              ? 'Completed Candle'
-              : 'Forming Candle (Live)'}
-          </span>
-        </div>
-      )}
 
       {/* Interactive Chart Positions & Pending Orders Strip */}
       {(openPositions.some((p) => p.trading_symbol === symbol || p.underlying_symbol === symbol) ||
         recentOrders.some((o) => o.trading_symbol === symbol && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED'].includes(o.status))) && (
-        <div className="px-3 py-1.5 bg-terminal-card border-b border-terminal-border flex flex-wrap items-center gap-2 text-[11px]">
+        <div className="px-3.5 py-1.5 bg-terminal-card/70 border-b border-terminal-border flex flex-wrap items-center gap-2 text-2xs">
           {openPositions
             .filter((p) => p.trading_symbol === symbol || p.underlying_symbol === symbol)
             .map((p) => (
-              <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1 rounded bg-terminal-bg border border-terminal-border">
+              <div key={p.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1 rounded-lg bg-terminal-bg border border-terminal-border">
                 <span className="font-semibold text-terminal-fg">
                   {p.trading_symbol} ({p.side} {p.quantity})
                 </span>
-                <span className="font-mono text-terminal-muted">Entry ₹{p.entry_price}</span>
-                <span className={`font-mono font-bold ${p.unrealized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                  ₹{p.unrealized_pnl.toFixed(2)}
+                <span className="tp-num text-terminal-muted">Entry ₹{p.entry_price}</span>
+                <span className={cn('tp-num font-bold', p.unrealized_pnl >= 0 ? 'text-bull' : 'text-bear')}>
+                  {inr(p.unrealized_pnl)}
                 </span>
                 <button
+                  type="button"
                   onClick={() => setChartEditPos({ pos: p, sl: String(p.stop_loss || ''), tgt: String(p.target_price || '') })}
-                  className="px-1.5 py-0.5 rounded bg-terminal-surface border border-terminal-border text-blue-400"
+                  className="px-1.5 py-0.5 rounded bg-terminal-surface border border-terminal-border text-accent cursor-pointer"
                 >
                   Modify SL/Tgt
                 </button>
                 <button
+                  type="button"
                   onClick={async () => {
-                    if (!window.confirm(`Confirm exit of ${p.trading_symbol} (${p.quantity} qty)?`)) return;
-                    await apiRequest(`/api/trading/positions/${p.id}/close?confirm=true`, { method: 'POST' });
-                    setChartTradeMsg(`Exit submitted for ${p.trading_symbol}.`);
-                    await refreshCoreData();
+                    try {
+                      await apiRequest(`/api/trading/positions/${p.id}/close?confirm=true`, { method: 'POST' });
+                      toast.success(`Exit submitted for ${p.trading_symbol}.`);
+                      await refreshCoreData();
+                    } catch (err: any) {
+                      toast.error(err.message);
+                    }
                   }}
-                  className="px-1.5 py-0.5 rounded bg-red-600 text-white font-semibold"
+                  className="px-1.5 py-0.5 rounded bg-bear text-white font-semibold cursor-pointer"
                 >
                   Close
                 </button>
@@ -528,17 +615,22 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
           {recentOrders
             .filter((o) => o.trading_symbol === symbol && ['PENDING', 'SUBMITTED', 'ACKNOWLEDGED'].includes(o.status))
             .map((o) => (
-              <div key={o.id} className="flex items-center gap-2 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/40">
-                <span className="font-mono text-amber-400">
+              <div key={o.id} className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-warn/10 border border-warn/30">
+                <span className="tp-num text-warn">
                   {o.transaction_type} {o.quantity} @ ₹{o.price || 'MKT'} ({o.status})
                 </span>
                 <button
+                  type="button"
                   onClick={async () => {
-                    if (!window.confirm(`Cancel order ${o.client_order_id}?`)) return;
-                    await apiRequest(`/api/trading/orders/${o.id}/cancel`, { method: 'POST' });
-                    await refreshCoreData();
+                    try {
+                      await apiRequest(`/api/trading/orders/${o.id}/cancel`, { method: 'POST' });
+                      toast.info(`Order ${o.client_order_id} cancelled.`);
+                      await refreshCoreData();
+                    } catch (err: any) {
+                      toast.error(err.message);
+                    }
                   }}
-                  className="px-1.5 py-0.5 rounded bg-red-600 text-white"
+                  className="px-1.5 py-0.5 rounded bg-bear text-white cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -548,15 +640,15 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
       )}
 
       {chartEditPos && (
-        <div className="px-3 py-2 bg-amber-500/10 border-b border-amber-500/40 flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold text-terminal-fg">Modify {chartEditPos.pos.trading_symbol} SL/Tgt (Confirm Preview):</span>
+        <div className="px-3.5 py-2 bg-warn/10 border-b border-warn/30 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-terminal-fg">Modify {chartEditPos.pos.trading_symbol} SL/Tgt:</span>
           <input
             type="number"
             step="0.05"
             value={chartEditPos.sl}
             onChange={(e) => setChartEditPos({ ...chartEditPos, sl: e.target.value })}
             placeholder="SL"
-            className="w-24 px-2 py-1 rounded bg-terminal-bg border border-terminal-border font-mono"
+            className="w-24 h-7 px-2 rounded-md bg-terminal-bg border border-terminal-border tp-num text-terminal-fg"
           />
           <input
             type="number"
@@ -564,9 +656,11 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
             value={chartEditPos.tgt}
             onChange={(e) => setChartEditPos({ ...chartEditPos, tgt: e.target.value })}
             placeholder="Target"
-            className="w-24 px-2 py-1 rounded bg-terminal-bg border border-terminal-border font-mono"
+            className="w-24 h-7 px-2 rounded-md bg-terminal-bg border border-terminal-border tp-num text-terminal-fg"
           />
-          <button
+          <Button
+            variant="primary"
+            size="sm"
             onClick={async () => {
               try {
                 await apiRequest(`/api/trading/positions/${chartEditPos.pos.id}`, {
@@ -576,32 +670,79 @@ export const FinancialChart: React.FC<FinancialChartProps> = ({
                     target_price: chartEditPos.tgt ? Number(chartEditPos.tgt) : null,
                   }),
                 });
-                setChartTradeMsg(`Confirmed SL/Target update for ${chartEditPos.pos.trading_symbol}.`);
+                toast.success(`Updated SL/Target for ${chartEditPos.pos.trading_symbol}.`);
                 setChartEditPos(null);
                 await refreshCoreData();
               } catch (err: any) {
-                setChartTradeMsg(`Error: ${err.message}`);
+                toast.error(err.message);
               }
             }}
-            className="px-2.5 py-1 rounded bg-blue-600 text-white font-semibold"
           >
             Confirm Change
-          </button>
-          <button onClick={() => setChartEditPos(null)} className="px-2 py-1 rounded bg-terminal-bg border border-terminal-border">
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setChartEditPos(null)}>
             Cancel
-          </button>
+          </Button>
         </div>
       )}
 
-      {chartTradeMsg && (
-        <div className="px-3 py-1 bg-blue-500/15 text-blue-400 text-[11px] flex justify-between">
-          <span>{chartTradeMsg}</span>
-          <button onClick={() => setChartTradeMsg(null)}>×</button>
-        </div>
-      )}
+      {/* Chart Canvas with glass OHLC overlay & 220ms symbol crossfade */}
+      <div
+        className="relative flex-1 bg-transparent"
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+      >
+        {loading && candles.length === 0 ? (
+          <ChartSkeleton height={fullscreen ? 520 : chartHeight} className="border-0 rounded-none shadow-none" />
+        ) : (
+          <motion.div
+            key={`${symbol}-${interval}-${chartType}`}
+            initial={{ opacity: 0.35 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.22 }}
+            className="w-full"
+          >
+            <div ref={containerRef} className="w-full" />
+          </motion.div>
+        )}
 
-      {/* Chart Canvas */}
-      <div ref={containerRef} className="w-full flex-1 bg-terminal-bg" />
+        {crosshairInfo && (
+          <div
+            className={cn(
+              'pointer-events-none absolute top-2.5 left-3 z-20 flex flex-wrap items-center gap-3 px-2.5 py-1 rounded-lg border border-terminal-border-hi bg-terminal-surface/85 backdrop-blur-md text-2xs tp-num text-terminal-muted transition-opacity duration-120',
+              hovered ? 'opacity-100' : 'opacity-85'
+            )}
+          >
+            <span>
+              O <strong className="text-terminal-fg">{crosshairInfo.open}</strong>
+            </span>
+            <span>
+              H <strong className="text-bull">{crosshairInfo.high}</strong>
+            </span>
+            <span>
+              L <strong className="text-bear">{crosshairInfo.low}</strong>
+            </span>
+            <span>
+              C <strong className={crosshairInfo.close >= crosshairInfo.open ? 'text-bull' : 'text-bear'}>{crosshairInfo.close}</strong>
+            </span>
+            <span>
+              Vol <strong className="text-terminal-fg">{crosshairInfo.volume.toLocaleString('en-IN')}</strong>
+            </span>
+            {rsiLatest !== null && (
+              <span>
+                RSI(14) <strong className={rsiLatest > 70 ? 'text-bear' : rsiLatest < 30 ? 'text-bull' : 'text-accent'}>{rsiLatest.toFixed(1)}</strong>
+              </span>
+            )}
+            <span className={cn(!replayActive ? 'text-terminal-muted' : crosshairInfo.is_completed ? 'text-terminal-muted' : 'text-warn font-semibold')}>
+              {!replayActive
+                ? 'Session closed - replay paused'
+                : crosshairInfo.is_completed
+                ? 'Completed Candle'
+                : 'Forming Candle (Live)'}
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

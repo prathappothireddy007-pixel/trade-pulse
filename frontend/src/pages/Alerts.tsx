@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { BellRing, CheckCheck, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
+import { inr, relativeTime } from '../lib/format';
+import { Badge, Button, Card, EmptyState, Input, PageHeader, Select, toast } from '../components/ui';
 
 export const Alerts: React.FC = () => {
   const { alerts, refreshCoreData } = useAppStore();
@@ -10,7 +12,7 @@ export const Alerts: React.FC = () => {
   const [symbol, setSymbol] = useState('NIFTY 50');
   const [condition, setCondition] = useState<'ABOVE' | 'BELOW'>('ABOVE');
   const [targetPrice, setTargetPrice] = useState(25000);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const loadRules = async () => {
     const [res, insts] = await Promise.all([
@@ -26,126 +28,151 @@ export const Alerts: React.FC = () => {
   }, []);
 
   const addRule = async () => {
-    setMsg(null);
+    setSaving(true);
     try {
       await apiRequest('/api/alerts/price-rules', {
         method: 'POST',
         body: JSON.stringify({ trading_symbol: symbol, condition, target_price: targetPrice }),
       });
-      setMsg({ ok: true, text: `Created price alert for ${symbol} (${condition} ₹${targetPrice}).` });
+      toast.success(`Created price alert for ${symbol} (${condition} ${inr(targetPrice)}).`);
       await loadRules();
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
   const delRule = async (id: number) => {
     try {
       await apiRequest(`/api/alerts/price-rules/${id}`, { method: 'DELETE' });
+      toast.info('Price alert deleted.');
       await loadRules();
     } catch (err: any) {
-      setMsg({ ok: false, text: err.message });
+      toast.error(err.message);
     }
   };
 
   const markAllRead = async () => {
     await apiRequest('/api/alerts/read-all', { method: 'POST' });
-    setMsg({ ok: true, text: 'All notifications marked read.' });
+    toast.success('All notifications marked read.');
     await refreshCoreData();
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-            <BellRing className="w-5 h-5 text-amber-500" /> Real-Time Notifications & Price Alerts
-          </h1>
-          <p className="text-xs text-terminal-muted">
-            Signals, order updates, risk blocks, feed interruptions, and custom price triggers. Alerts are informational, not fill confirmations.
-          </p>
-        </div>
-        <button onClick={markAllRead} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-xs text-terminal-fg">
-          <CheckCheck className="w-3.5 h-3.5" /> Mark All Read
-        </button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Notifications & Price Alerts"
+        icon={<BellRing className="w-5 h-5" />}
+        subtitle="Signals, order updates, risk blocks, feed interruptions, and price triggers. Alerts are informational, not fill confirmations."
+        actions={
+          <Button variant="secondary" leftIcon={<CheckCheck className="w-3.5 h-3.5" />} onClick={markAllRead}>
+            Mark All Read
+          </Button>
+        }
+      />
 
-      {msg && (
-        <div className={`p-2.5 rounded-lg border text-xs ${msg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-400'}`}>
-          {msg.text}
+      <Card title="Create Price Alert Rule">
+        <div className="flex flex-wrap items-end gap-3 text-xs">
+          <div className="w-52">
+            <Input
+              label={`Symbol (${instruments.length})`}
+              list="alert-symbols-list"
+              mono
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value)}
+            />
+            <datalist id="alert-symbols-list">
+              {instruments.map((i) => (
+                <option key={i.trading_symbol} value={i.trading_symbol}>
+                  {i.name}
+                </option>
+              ))}
+            </datalist>
+          </div>
+          <div className="w-40">
+            <Select
+              label="Condition"
+              value={condition}
+              onChange={(e) => setCondition(e.target.value as any)}
+              options={[
+                { value: 'ABOVE', label: 'Crosses Above' },
+                { value: 'BELOW', label: 'Crosses Below' },
+              ]}
+            />
+          </div>
+          <div className="w-40">
+            <Input
+              label="Target Price (₹)"
+              type="number"
+              mono
+              value={targetPrice}
+              onChange={(e) => setTargetPrice(Number(e.target.value))}
+            />
+          </div>
+          <Button variant="primary" loading={saving} leftIcon={<Plus className="w-3.5 h-3.5" />} onClick={addRule}>
+            Create Price Alert
+          </Button>
         </div>
-      )}
-
-      <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border flex flex-wrap items-end gap-3 text-xs">
-        <div>
-          <label className="text-terminal-muted block mb-1">Symbol ({instruments.length})</label>
-          <input
-            list="alert-symbols-list"
-            value={symbol}
-            onChange={(e) => setSymbol(e.target.value)}
-            className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg"
-          />
-          <datalist id="alert-symbols-list">
-            {instruments.map((i) => (
-              <option key={i.trading_symbol} value={i.trading_symbol}>
-                {i.name}
-              </option>
-            ))}
-          </datalist>
-        </div>
-        <div>
-          <label className="text-terminal-muted block mb-1">Condition</label>
-          <select value={condition} onChange={(e) => setCondition(e.target.value as any)} className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg">
-            <option value="ABOVE">Crosses Above</option>
-            <option value="BELOW">Crosses Below</option>
-          </select>
-        </div>
-        <div>
-          <label className="text-terminal-muted block mb-1">Target Price (₹)</label>
-          <input type="number" value={targetPrice} onChange={(e) => setTargetPrice(Number(e.target.value))} className="px-3 py-1.5 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono" />
-        </div>
-        <button onClick={addRule} className="flex items-center gap-1 px-4 py-1.5 rounded bg-blue-600 text-white font-semibold">
-          <Plus className="w-3.5 h-3.5" /> Create Price Alert
-        </button>
-      </div>
+      </Card>
 
       <div className="grid md:grid-cols-2 gap-4">
-        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2">
-          <h3 className="text-sm font-semibold text-terminal-fg">Notification Feed</h3>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
-            {alerts.map((a) => (
-              <div key={a.id} className={`p-3 rounded-lg border text-xs ${a.is_read ? 'bg-terminal-bg border-terminal-border' : 'bg-terminal-card border-blue-500/40'}`}>
-                <div className="flex justify-between font-semibold">
-                  <span className="text-terminal-fg">{a.title}</span>
-                  <span className="text-[10px] text-amber-500">{a.category}</span>
-                </div>
-                <p className="mt-1 text-terminal-muted">{a.message}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2">
-          <h3 className="text-sm font-semibold text-terminal-fg">Active Price Alert Rules</h3>
-          {rules.length === 0 ? (
-            <p className="text-xs text-terminal-muted">No price alerts configured.</p>
+        <Card title="Notification Feed">
+          {alerts.length === 0 ? (
+            <EmptyState
+              icon={<BellRing className="w-5 h-5" />}
+              title="No notifications yet"
+              description="Execution alerts, risk warnings, and triggered price rules appear here."
+            />
           ) : (
-            <div className="space-y-2">
-              {rules.map((r) => (
-                <div key={r.id} className="p-2.5 rounded-lg bg-terminal-bg border border-terminal-border flex items-center justify-between text-xs">
-                  <div>
-                    <strong className="text-terminal-fg">{r.trading_symbol}</strong>{' '}
-                    <span className="text-terminal-muted">{r.condition} ₹{r.target_price}</span>
-                    <div className="text-[10px] text-terminal-muted">{r.is_active ? 'Active' : `Triggered: ${r.triggered_at}`}</div>
+            <div className="space-y-2 max-h-96 overflow-y-auto">
+              {alerts.map((a) => (
+                <div
+                  key={a.id}
+                  className={`p-3 rounded-xl border text-xs ${
+                    a.is_read ? 'bg-terminal-bg border-terminal-border' : 'bg-terminal-card-hi border-accent/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-terminal-fg">{a.title}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge variant="warn">{a.category}</Badge>
+                      <span className="text-2xs text-terminal-muted">{relativeTime(a.created_at)}</span>
+                    </div>
                   </div>
-                  <button onClick={() => delRule(r.id)} className="p-1 text-red-500 hover:bg-terminal-card rounded">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <p className="mt-1 text-terminal-muted leading-snug">{a.message}</p>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </Card>
+
+        <Card title="Active Price Alert Rules">
+          {rules.length === 0 ? (
+            <EmptyState
+              icon={<BellRing className="w-5 h-5" />}
+              title="No price alerts configured"
+              description="Use the form above to monitor breakout or support price targets."
+            />
+          ) : (
+            <div className="space-y-2">
+              {rules.map((r) => (
+                <div key={r.id} className="p-3 rounded-xl bg-terminal-bg border border-terminal-border flex items-center justify-between text-xs">
+                  <div>
+                    <strong className="text-terminal-fg tp-num">{r.trading_symbol}</strong>{' '}
+                    <span className="text-terminal-muted">{r.condition} {inr(r.target_price)}</span>
+                    <div className="text-2xs text-terminal-muted mt-0.5">
+                      {r.is_active ? 'Active' : `Triggered: ${r.triggered_at}`}
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="sm" aria-label="Delete rule" onClick={() => delRule(r.id)}>
+                    <Trash2 className="w-3.5 h-3.5 text-bear" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );

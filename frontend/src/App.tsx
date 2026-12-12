@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Activity,
   ArrowLeft,
   CheckCircle2,
   HelpCircle,
@@ -7,18 +9,26 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  TrendingUp,
+  Zap,
 } from 'lucide-react';
 import { apiRequest, setAuthToken } from './services/api';
 import { useAppStore } from './store/useAppStore';
 import { TradePulseWebSocket } from './services/ws';
-import { UserInfo } from './types';
+import { QuoteItem, UserInfo } from './types';
+import { cn } from './lib/cn';
+import { inr, pct, signClass } from './lib/format';
+import { pageTransition } from './lib/motion';
 import { TopBar } from './components/layout/TopBar';
+import { TickerTape } from './components/layout/TickerTape';
+import { CommandPalette } from './components/layout/CommandPalette';
 import { LeftSidebar } from './components/layout/LeftSidebar';
 import { EmergencyBar } from './components/layout/EmergencyBar';
 import { OnboardingModal } from './components/common/OnboardingModal';
 import { AssistantDrawer } from './components/common/AssistantDrawer';
 import { OrderTicketModal } from './components/trading/OrderTicketModal';
 import { PreLiveModal } from './components/trading/PreLiveModal';
+import { Button, ErrorBoundary, Input, ToastProvider } from './components/ui';
 
 import { OverviewDashboard } from './pages/OverviewDashboard';
 import { LiveCharts } from './pages/LiveCharts';
@@ -61,6 +71,9 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError, init
   const [hasAdmin, setHasAdmin] = useState<boolean>(true);
   const [googleEnabled, setGoogleEnabled] = useState<boolean>(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [miniTicker, setMiniTicker] = useState<QuoteItem[]>([]);
   const [err, setErr] = useState<string | null>(initialError || null);
   const [infoMsg, setInfoMsg] = useState<string | null>(initialNotice || null);
 
@@ -70,6 +83,9 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError, init
       .catch(() => {});
     apiRequest<{ google_enabled: boolean }>('/api/auth/providers')
       .then((res) => setGoogleEnabled(Boolean(res.google_enabled)))
+      .catch(() => {});
+    apiRequest<{ quotes: QuoteItem[] }>('/api/market/quotes?symbols=NIFTY%2050,BANKNIFTY')
+      .then((res) => setMiniTicker((res.quotes || []).slice(0, 2)))
       .catch(() => {});
   }, []);
 
@@ -91,10 +107,22 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError, init
     }
   };
 
+  const handleDemo = async () => {
+    setErr(null);
+    setDemoBusy(true);
+    try {
+      await demoLogin();
+    } catch (e: any) {
+      setErr(e.message);
+      setDemoBusy(false);
+    }
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
     setInfoMsg(null);
+    setSubmitting(true);
     try {
       if (view === 'register') {
         await register(email, fullName, password);
@@ -130,266 +158,361 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError, init
       }
     } catch (error: any) {
       setErr(error.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-terminal-bg text-terminal-fg flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl bg-terminal-surface border border-terminal-border p-6 shadow-2xl space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-blue-600 flex items-center justify-center font-bold text-white">
+    <div className="relative min-h-screen bg-terminal-bg text-terminal-fg flex items-center justify-center p-4 sm:p-6 overflow-x-hidden">
+      <div className="tp-aurora" aria-hidden="true">
+        <div className="tp-aurora-inner" />
+      </div>
+      <div className="pointer-events-none fixed inset-0 tp-grid-bg z-0" aria-hidden="true" />
+
+      <div className="relative z-10 w-full max-w-5xl grid lg:grid-cols-12 gap-8 items-center">
+        {/* Left Hero Column */}
+        <div className="lg:col-span-6 space-y-6">
+          <div className="inline-flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-accent to-accent-2 flex items-center justify-center font-display font-bold text-white shadow-glow">
               TP
             </div>
             <div>
-              <h1 className="text-lg font-bold text-terminal-fg">TradePulse Pro</h1>
-              <p className="text-xs text-terminal-muted">Indian Stock Market &amp; Options Trading</p>
+              <div className="font-display text-lg font-bold text-terminal-fg">TradePulse Pro</div>
+              <div className="text-2xs text-terminal-muted">NSE &amp; BSE Options Terminal</div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setErr(null);
-              setInfoMsg(null);
-              setView(view === 'help' ? 'login' : 'help');
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-xs text-terminal-fg hover:border-blue-500"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-blue-400" />
-            <span>Help &amp; Support</span>
-          </button>
+
+          <div className="space-y-3">
+            <h1 className="font-display text-3xl sm:text-[36px] font-bold leading-[1.12] tracking-tight text-terminal-fg">
+              Trade NSE options with clarity
+            </h1>
+            <p className="text-sm text-terminal-muted max-w-md leading-relaxed">
+              Analyze 5-minute exchange-aligned candlesticks, inspect live option chains, and test strategies safely with virtual ₹10,00,000 Paper Trading before authorizing a live broker.
+            </p>
+          </div>
+
+          <ul className="space-y-2.5 text-sm text-terminal-fg">
+            <li className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-bull/15 border border-bull/25 text-bull flex items-center justify-center shrink-0">
+                <TrendingUp className="w-4 h-4" />
+              </span>
+              <span>5-minute IST candlestick terminal with 20+ technical indicators &amp; patterns</span>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-accent/15 border border-accent/25 text-accent flex items-center justify-center shrink-0">
+                <Activity className="w-4 h-4" />
+              </span>
+              <span>ATM-centered Call/Put Option Chain with Greeks, PCR &amp; payoff curves</span>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-warn/15 border border-warn/25 text-warn flex items-center justify-center shrink-0">
+                <Zap className="w-4 h-4" />
+              </span>
+              <span>Non-bypassable Risk Engine + isolated official broker OAuth &amp; API setup</span>
+            </li>
+          </ul>
+
+          {/* Real Live Mini Ticker (only shown when backend quotes resolve) */}
+          {miniTicker.length > 0 && (
+            <div className="grid grid-cols-2 gap-3 max-w-md pt-1">
+              {miniTicker.map((q) => (
+                <div key={q.trading_symbol} className="tp-card p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="tp-label truncate">{q.trading_symbol}</div>
+                    <div className="tp-num text-sm font-bold text-terminal-fg mt-0.5">{inr(q.ltp)}</div>
+                  </div>
+                  <span className={cn('tp-num text-xs font-semibold shrink-0', signClass(q.change_pct))}>
+                    {pct(q.change_pct)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {err && <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-xs text-red-400">{err}</div>}
-        {infoMsg && <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-400">{infoMsg}</div>}
-
-        {(view === 'login' || view === 'register') && (
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              disabled={!googleEnabled || googleBusy}
-              onClick={handleGoogleSignIn}
-              title={!googleEnabled ? 'Google Sign-In requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configured on the server' : undefined}
-              className={`w-full py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
-                googleEnabled
-                  ? 'bg-white text-slate-900 border-slate-300 hover:bg-slate-100'
-                  : 'bg-terminal-card text-terminal-muted border-terminal-border cursor-not-allowed'
-              }`}
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
-                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
-              </svg>
-              <span>
-                {googleBusy
-                  ? 'Redirecting to Google...'
-                  : googleEnabled
-                  ? 'Continue with Google'
-                  : 'Continue with Google (Server Setup Pending)'}
-              </span>
-            </button>
-
-            <div className="relative flex items-center text-xs text-terminal-muted">
-              <div className="flex-1 border-t border-terminal-border" />
-              <span className="px-2">{view === 'register' ? 'or sign up with email' : 'or sign in with email'}</span>
-              <div className="flex-1 border-t border-terminal-border" />
-            </div>
-          </div>
-        )}
-
-        {view === 'help' ? (
-          <div className="space-y-3 text-xs">
-            <button
-              type="button"
-              onClick={() => setView('login')}
-              className="inline-flex items-center gap-1 text-blue-400 hover:underline font-semibold"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
-            </button>
-
-            <div className="space-y-2.5">
-              <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
-                <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Simple Account Login
-                </div>
-                <p className="text-terminal-muted leading-relaxed">
-                  Create your TradePulse Pro account with your email &amp; password (or Continue with Google when configured). You never need API keys or developer credentials to sign in.
+        {/* Right Glass Auth Panel */}
+        <div className="lg:col-span-6 w-full max-w-md mx-auto">
+          <div className="tp-card p-6 space-y-5 shadow-card-hover">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-terminal-fg">
+                  {view === 'register'
+                    ? 'Create Account'
+                    : view === 'forgot'
+                    ? 'Reset Password'
+                    : view === 'reset'
+                    ? 'Set New Password'
+                    : view === 'help'
+                    ? 'Help & Support'
+                    : view === 'admin_bootstrap'
+                    ? 'Administrator Setup'
+                    : 'Sign in to TradePulse'}
+                </h2>
+                <p className="text-xs text-terminal-muted mt-0.5">
+                  Separate from brokerage login · Encrypted sessions
                 </p>
               </div>
-              <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
-                <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-400" /> Safe Broker Connections
-                </div>
-                <p className="text-terminal-muted leading-relaxed">
-                  Your TradePulse Pro login is separate from your brokerage account. Once inside, open <strong>Trading Accounts</strong> to connect your broker through its official sign-in page, or practice first with ₹10,00,000 Paper Trading.
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={submit} className="space-y-3 text-xs">
-            {(view === 'register' || view === 'admin_bootstrap') && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Full Name</label>
-                <input
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                  placeholder="Enter your full name"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
-            {view === 'admin_bootstrap' && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Admin Username</label>
-                <input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
-            {view === 'login' && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Email or Username</label>
-                <input
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  required
-                  placeholder="you@example.com"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
-            {(view === 'register' || view === 'forgot' || view === 'admin_bootstrap') && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Email Address</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  placeholder="you@example.com"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
-            {view === 'reset' && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Reset Code</label>
-                <input
-                  value={resetToken}
-                  onChange={(e) => setResetToken(e.target.value)}
-                  required
-                  placeholder="Paste reset code from email"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                />
-              </div>
-            )}
-
-            {view === 'admin_bootstrap' && (
-              <div>
-                <label className="text-terminal-muted block mb-1">Server Bootstrap Key</label>
-                <input
-                  type="password"
-                  value={bootstrapSecret}
-                  onChange={(e) => setBootstrapSecret(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                />
-              </div>
-            )}
-
-            {view !== 'forgot' && (
-              <div>
-                <label className="text-terminal-muted block mb-1">
-                  {view === 'reset' ? 'New Password (8+ chars, letter & number)' : 'Password'}
-                </label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  placeholder={view === 'register' ? 'Minimum 8 chars (letter + number)' : 'Enter password'}
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-                />
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold flex items-center justify-center gap-1.5"
-            >
-              {view === 'forgot' || view === 'reset' ? (
-                <KeyRound className="w-3.5 h-3.5" />
-              ) : view === 'register' ? (
-                <Mail className="w-3.5 h-3.5" />
-              ) : (
-                <Lock className="w-3.5 h-3.5" />
-              )}
-              {view === 'register'
-                ? 'Create TradePulse Account'
-                : view === 'forgot'
-                ? 'Send Password Reset Email'
-                : view === 'reset'
-                ? 'Reset Password'
-                : view === 'admin_bootstrap'
-                ? 'Create Initial Administrator'
-                : 'Sign In'}
-            </button>
-
-            {view === 'login' && (
-              <button
-                type="button"
-                onClick={() => demoLogin().catch((e) => setErr(e.message))}
-                className="w-full py-2.5 rounded-xl bg-emerald-600/15 border border-emerald-500/40 hover:bg-emerald-600/25 text-emerald-500 text-xs font-bold flex items-center justify-center gap-2"
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<HelpCircle className="w-3.5 h-3.5 text-accent" />}
+                onClick={() => {
+                  setErr(null);
+                  setInfoMsg(null);
+                  setView(view === 'help' ? 'login' : 'help');
+                }}
               >
-                <ShieldCheck className="w-4 h-4" /> Explore Paper Trading (₹10,00,000 Virtual)
-              </button>
-            )}
-          </form>
-        )}
+                Help
+              </Button>
+            </div>
 
-        {view !== 'help' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-terminal-muted pt-2 border-t border-terminal-border">
-            {view === 'login' ? (
-              <>
-                <button onClick={() => { setErr(null); setInfoMsg(null); setView('register'); }} className="text-blue-400 hover:underline font-medium">
-                  Create account
+            {err && (
+              <div className="p-2.5 rounded-lg bg-bear/15 border border-bear/40 text-xs text-bear">{err}</div>
+            )}
+            {infoMsg && (
+              <div className="p-2.5 rounded-lg bg-bull/15 border border-bull/40 text-xs text-bull">{infoMsg}</div>
+            )}
+
+            {(view === 'login' || view === 'register') && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={!googleEnabled || googleBusy}
+                  onClick={handleGoogleSignIn}
+                  title={!googleEnabled ? 'Google Sign-In requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configured on the server' : undefined}
+                  className={cn(
+                    'w-full h-10 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors',
+                    googleEnabled
+                      ? 'bg-terminal-card-hi text-terminal-fg border-terminal-border-hi hover:border-accent cursor-pointer'
+                      : 'bg-terminal-card text-terminal-muted border-terminal-border opacity-40 cursor-not-allowed'
+                  )}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+                  </svg>
+                  <span>
+                    {googleBusy
+                      ? 'Redirecting to Google...'
+                      : googleEnabled
+                      ? 'Continue with Google'
+                      : 'Continue with Google (Server Setup Pending)'}
+                  </span>
                 </button>
-                <button onClick={() => { setErr(null); setInfoMsg(null); setView('forgot'); }} className="text-blue-400 hover:underline">
-                  Forgot password?
+
+                <div className="relative flex items-center text-2xs text-terminal-muted">
+                  <div className="flex-1 border-t border-terminal-border" />
+                  <span className="px-2.5">{view === 'register' ? 'or sign up with email' : 'or sign in with email'}</span>
+                  <div className="flex-1 border-t border-terminal-border" />
+                </div>
+              </div>
+            )}
+
+            {view === 'help' ? (
+              <div className="space-y-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setView('login')}
+                  className="inline-flex items-center gap-1 text-accent hover:underline font-semibold cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Sign In
                 </button>
-                {!hasAdmin && (
-                  <button onClick={() => { setErr(null); setInfoMsg(null); setView('admin_bootstrap'); }} className="text-amber-400 hover:underline">
-                    First-Time Admin Setup
+                <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
+                  <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-bull" /> Simple Account Login
+                  </div>
+                  <p className="text-terminal-muted leading-relaxed">
+                    Create your TradePulse Pro account with your email &amp; password (or Continue with Google when configured). You never need developer keys to sign in.
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-terminal-bg border border-terminal-border space-y-1">
+                  <div className="font-semibold text-terminal-fg flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-accent" /> Safe Broker Connections
+                  </div>
+                  <p className="text-terminal-muted leading-relaxed">
+                    Once inside, visit <strong>Trading Accounts</strong> to connect your broker via official OAuth or your broker API integration, or start with virtual ₹10,00,000 Paper Trading.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={submit} className="space-y-3">
+                {(view === 'register' || view === 'admin_bootstrap') && (
+                  <Input
+                    label="Full Name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                    placeholder="Enter your full name"
+                  />
+                )}
+
+                {view === 'admin_bootstrap' && (
+                  <Input
+                    label="Admin Username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    required
+                  />
+                )}
+
+                {view === 'login' && (
+                  <Input
+                    label="Email or Username"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    required
+                    placeholder="you@example.com"
+                  />
+                )}
+
+                {(view === 'register' || view === 'forgot' || view === 'admin_bootstrap') && (
+                  <Input
+                    label="Email Address"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    placeholder="you@example.com"
+                  />
+                )}
+
+                {view === 'reset' && (
+                  <Input
+                    label="Reset Code"
+                    mono
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    required
+                    placeholder="Paste reset code from email"
+                  />
+                )}
+
+                {view === 'admin_bootstrap' && (
+                  <Input
+                    label="Server Bootstrap Key"
+                    type="password"
+                    mono
+                    value={bootstrapSecret}
+                    onChange={(e) => setBootstrapSecret(e.target.value)}
+                    required
+                  />
+                )}
+
+                {view !== 'forgot' && (
+                  <Input
+                    label={view === 'reset' ? 'New Password (8+ chars, letter & number)' : 'Password'}
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    placeholder={view === 'register' ? 'Minimum 8 chars (letter + number)' : 'Enter password'}
+                  />
+                )}
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={submitting}
+                  className="w-full"
+                  leftIcon={
+                    view === 'forgot' || view === 'reset' ? (
+                      <KeyRound className="w-4 h-4" />
+                    ) : view === 'register' ? (
+                      <Mail className="w-4 h-4" />
+                    ) : (
+                      <Lock className="w-4 h-4" />
+                    )
+                  }
+                >
+                  {view === 'register'
+                    ? 'Create TradePulse Account'
+                    : view === 'forgot'
+                    ? 'Send Password Reset Email'
+                    : view === 'reset'
+                    ? 'Reset Password'
+                    : view === 'admin_bootstrap'
+                    ? 'Create Initial Administrator'
+                    : 'Sign In'}
+                </Button>
+
+                {view === 'login' && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="lg"
+                    loading={demoBusy}
+                    onClick={handleDemo}
+                    className="w-full border-bull/35 bg-bull/10 hover:bg-bull/20 text-bull"
+                    leftIcon={<ShieldCheck className="w-4 h-4" />}
+                  >
+                    Continue with Paper Trading (₹10,00,000 Virtual)
+                  </Button>
+                )}
+              </form>
+            )}
+
+            {view !== 'help' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-terminal-muted pt-3 border-t border-terminal-border">
+                {view === 'login' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { setErr(null); setInfoMsg(null); setView('register'); }}
+                      className="text-accent hover:underline font-medium cursor-pointer"
+                    >
+                      Create account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setErr(null); setInfoMsg(null); setView('forgot'); }}
+                      className="text-accent hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                    {!hasAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => { setErr(null); setInfoMsg(null); setView('admin_bootstrap'); }}
+                        className="text-warn hover:underline cursor-pointer"
+                      >
+                        First-Time Admin Setup
+                      </button>
+                    )}
+                  </>
+                ) : view === 'forgot' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { setErr(null); setView('login'); }}
+                      className="text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3 h-3" /> Back to Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setErr(null); setView('reset'); }}
+                      className="text-accent hover:underline cursor-pointer"
+                    >
+                      Have a reset code?
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => { setErr(null); setInfoMsg(null); setView('login'); }}
+                    className="text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3 h-3" /> Back to Sign In
                   </button>
                 )}
-              </>
-            ) : view === 'forgot' ? (
-              <>
-                <button onClick={() => { setErr(null); setView('login'); }} className="text-blue-400 hover:underline inline-flex items-center gap-1">
-                  <ArrowLeft className="w-3 h-3" /> Back to Sign In
-                </button>
-                <button onClick={() => { setErr(null); setView('reset'); }} className="text-blue-400 hover:underline">
-                  Have a reset code?
-                </button>
-              </>
-            ) : (
-              <button onClick={() => { setErr(null); setInfoMsg(null); setView('login'); }} className="text-blue-400 hover:underline inline-flex items-center gap-1">
-                <ArrowLeft className="w-3 h-3" /> Back to Sign In
-              </button>
+              </div>
             )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -402,6 +525,7 @@ export const App: React.FC = () => {
     user,
     activePage,
     setActivePage,
+    toggleSidebar,
     fontSize,
     bootstrapSession,
     completeBrokerHandoff,
@@ -413,6 +537,7 @@ export const App: React.FC = () => {
   } = useAppStore();
 
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
@@ -482,6 +607,22 @@ export const App: React.FC = () => {
     }
   }, [user?.id, user?.onboarding_completed, user?.is_demo]);
 
+  // Global keyboard shortcuts: Ctrl/Cmd+K (CommandPalette) & Ctrl/Cmd+B (Sidebar)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthenticated, toggleSidebar]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -518,6 +659,7 @@ export const App: React.FC = () => {
     };
 
     const handleVisibilityChange = () => {
+      document.documentElement.dataset.tabHidden = document.hidden ? 'true' : 'false';
       if (document.hidden) {
         stopPolling();
       } else {
@@ -526,6 +668,7 @@ export const App: React.FC = () => {
       }
     };
 
+    document.documentElement.dataset.tabHidden = document.hidden ? 'true' : 'false';
     if (!document.hidden) {
       startPolling();
     }
@@ -537,18 +680,6 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [isAuthenticated]);
-
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-terminal-bg flex items-center justify-center text-terminal-muted text-sm">
-        Initializing TradePulse Pro...
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <LoginView initialNotice={oauthNotice} initialError={oauthError} initialResetToken={initialResetToken} />;
-  }
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
 
@@ -601,38 +732,70 @@ export const App: React.FC = () => {
     fontSize === 'compact' ? 'font-scale-compact' : fontSize === 'large' ? 'font-scale-large' : 'font-scale-normal';
 
   return (
-    <div className={`min-h-screen flex flex-col bg-terminal-bg text-terminal-fg overflow-x-hidden ${scaleClass}`}>
-      <TopBar />
-      <EmergencyBar />
-      <div className="flex flex-1 min-h-0 min-w-0">
-        <LeftSidebar />
-        <main className="flex-1 min-w-0 p-3 lg:p-5 overflow-y-auto">
-          {(oauthNotice || oauthError) && (
-            <div
-              className={`mb-3 p-3 rounded-lg border text-xs flex items-center justify-between gap-2 ${
-                oauthError ? 'bg-red-500/15 border-red-500/40 text-red-400' : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500'
-              }`}
-            >
-              <span>{oauthError || oauthNotice}</span>
-              <button
-                onClick={() => {
-                  setOauthNotice(null);
-                  setOauthError(null);
-                }}
-                className="underline text-[11px]"
-              >
-                Dismiss
-              </button>
+    <ToastProvider>
+      {authLoading ? (
+        <div className="min-h-screen bg-terminal-bg flex items-center justify-center text-terminal-muted text-sm">
+          Initializing TradePulse Pro...
+        </div>
+      ) : !isAuthenticated ? (
+        <LoginView initialNotice={oauthNotice} initialError={oauthError} initialResetToken={initialResetToken} />
+      ) : (
+        <div className={cn('relative min-h-screen flex flex-col bg-terminal-bg text-terminal-fg overflow-x-hidden', scaleClass)}>
+          <div className="tp-aurora" aria-hidden="true">
+            <div className="tp-aurora-inner" />
+          </div>
+
+          <div className="relative z-10 flex flex-col min-h-screen">
+            <TopBar onOpenPalette={() => setPaletteOpen(true)} />
+            <TickerTape />
+            <EmergencyBar />
+            <div className="flex flex-1 min-h-0 min-w-0">
+              <LeftSidebar />
+              <main className="flex-1 min-w-0 p-4 lg:p-6 overflow-y-auto">
+                <div className="max-w-[1600px] mx-auto w-full space-y-4">
+                  {(oauthNotice || oauthError) && (
+                    <div
+                      className={cn(
+                        'p-3 rounded-xl border text-xs flex items-center justify-between gap-2',
+                        oauthError
+                          ? 'bg-bear/15 border-bear/40 text-bear'
+                          : 'bg-bull/15 border-bull/40 text-bull'
+                      )}
+                    >
+                      <span>{oauthError || oauthNotice}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthNotice(null);
+                          setOauthError(null);
+                        }}
+                        className="underline text-2xs cursor-pointer shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  <ErrorBoundary resetKey={activePage}>
+                    <AnimatePresence mode="wait">
+                      <motion.div key={activePage} {...pageTransition}>
+                        {renderPage()}
+                      </motion.div>
+                    </AnimatePresence>
+                  </ErrorBoundary>
+                </div>
+              </main>
             </div>
-          )}
-          {renderPage()}
-        </main>
-      </div>
-      <AssistantDrawer />
-      <OrderTicketModal />
-      <PreLiveModal />
-      <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
-    </div>
+          </div>
+
+          <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+          <AssistantDrawer />
+          <OrderTicketModal />
+          <PreLiveModal />
+          <OnboardingModal open={showOnboarding} onClose={() => setShowOnboarding(false)} />
+        </div>
+      )}
+    </ToastProvider>
   );
 };
 

@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   BellPlus,
   CandlestickChart,
+  Eye,
   FolderPlus,
   Plus,
   RefreshCw,
@@ -13,81 +14,91 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
+import { cn } from '../lib/cn';
+import { inr, pct, signClass } from '../lib/format';
+import { useDebounce } from '../hooks/useMotionEffects';
+import {
+  Badge,
+  Button,
+  Card,
+  Combobox,
+  DataTable,
+  DataTableColumn,
+  EmptyState,
+  Input,
+  PageHeader,
+  SegmentedTabs,
+  Select,
+  toast,
+} from '../components/ui';
 
 const PACKS: { label: string; symbols: string[] }[] = [
-  {
-    label: '+ Banks',
-    symbols: ['HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK', 'KOTAKBANK', 'INDUSINDBK', 'BAJFINANCE'],
-  },
-  {
-    label: '+ IT',
-    symbols: ['TCS', 'INFY', 'HCLTECH', 'WIPRO', 'TECHM', 'NIFTY IT'],
-  },
-  {
-    label: '+ Auto & Defence',
-    symbols: ['TATAMOTORS', 'MARUTI', 'M&M', 'BAJAJ-AUTO', 'EICHERMOT', 'BEL', 'HAL'],
-  },
-  {
-    label: '+ Energy & Metals',
-    symbols: ['RELIANCE', 'ONGC', 'NTPC', 'POWERGRID', 'BPCL', 'TATASTEEL', 'JSWSTEEL', 'COALINDIA'],
-  },
-  {
-    label: '+ All Indices',
-    symbols: ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX', 'BANKEX', 'NIFTY IT', 'INDIA VIX'],
-  },
+  { label: '+ Banks', symbols: ['HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK', 'KOTAKBANK', 'INDUSINDBK', 'BAJFINANCE'] },
+  { label: '+ IT', symbols: ['TCS', 'INFY', 'HCLTECH', 'WIPRO', 'TECHM', 'NIFTY IT'] },
+  { label: '+ Auto & Defence', symbols: ['TATAMOTORS', 'MARUTI', 'M&M', 'BAJAJ-AUTO', 'EICHERMOT', 'BEL', 'HAL'] },
+  { label: '+ Energy & Metals', symbols: ['RELIANCE', 'ONGC', 'NTPC', 'POWERGRID', 'BPCL', 'TATASTEEL', 'JSWSTEEL', 'COALINDIA'] },
+  { label: '+ All Indices', symbols: ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX', 'BANKEX', 'NIFTY IT', 'INDIA VIX'] },
 ];
+
+const INDICES_SET = new Set(['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX', 'BANKEX', 'NIFTY IT', 'INDIA VIX']);
+
+const MiniRangeSpark: React.FC<{ prev: number; low: number; high: number; ltp: number }> = ({ prev, low, high, ltp }) => {
+  const pts = [prev || ltp, low || ltp, high || ltp, ltp].filter((n) => Number.isFinite(n) && n > 0);
+  if (pts.length < 2) return <span className="text-terminal-muted">—</span>;
+  const min = Math.min(...pts);
+  const max = Math.max(...pts);
+  const span = Math.max(max - min, 1e-6);
+  const d = pts
+    .map((v, i) => {
+      const x = (i / (pts.length - 1)) * 56 + 2;
+      const y = 18 - ((v - min) / span) * 14;
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const up = ltp >= (prev || ltp);
+  return (
+    <svg width="60" height="20" viewBox="0 0 60 20" fill="none" className="inline-block" aria-hidden="true">
+      <path d={d} stroke={up ? 'var(--tp-bull)' : 'var(--tp-bear)'} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+};
 
 export const MarketWatch: React.FC = () => {
   const { quotes, setSelectedSymbol, setActivePage, openOrderTicket, refreshCoreData } = useAppStore();
   const [watchlists, setWatchlists] = useState<any[]>([]);
   const [activeWlId, setActiveWlId] = useState<number | null>(null);
   const [instruments, setInstruments] = useState<any[]>([]);
-  const [instFilter, setInstFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [tableFilter, setTableFilter] = useState('');
+  const debouncedTableFilter = useDebounce(tableFilter, 250);
+  const [segmentTab, setSegmentTab] = useState('ALL');
   const [addSymbol, setAddSymbol] = useState('RELIANCE');
   const [newWlName, setNewWlName] = useState('');
   const [sortBy, setSortBy] = useState<'custom' | 'change_desc' | 'change_asc' | 'ltp_desc'>('custom');
   const [syncing, setSyncing] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = async () => {
-    const [wls, insts] = await Promise.all([
-      apiRequest('/api/market/watchlists'),
-      apiRequest('/api/market/instruments'),
-    ]);
-    setWatchlists(wls);
-    setInstruments(insts);
-    if (wls.length > 0 && (!activeWlId || !wls.some((w: any) => w.id === activeWlId))) {
-      setActiveWlId(wls[0].id);
+    setLoading(true);
+    try {
+      const [wls, insts] = await Promise.all([
+        apiRequest('/api/market/watchlists'),
+        apiRequest('/api/market/instruments'),
+      ]);
+      setWatchlists(wls);
+      setInstruments(insts);
+      if (wls.length > 0 && (!activeWlId || !wls.some((w: any) => w.id === activeWlId))) {
+        setActiveWlId(wls[0].id);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    load().catch((err) => setMsg({ ok: false, text: err.message }));
+    load().catch((err) => toast.error(err.message));
   }, []);
 
   const wl = watchlists.find((w) => w.id === activeWlId) || watchlists[0];
-
-  const notify = (text: string, ok = true) => {
-    setMsg({ ok, text });
-    setTimeout(() => setMsg(null), 3500);
-  };
-
-  const filteredInsts = instruments.filter((i) => {
-    const q = instFilter.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      i.trading_symbol.toLowerCase().includes(q) ||
-      i.name.toLowerCase().includes(q) ||
-      (i.sector || '').toLowerCase().includes(q) ||
-      i.exchange.toLowerCase().includes(q)
-    );
-  });
-
-  useEffect(() => {
-    if (filteredInsts.length > 0 && !filteredInsts.some((i) => i.trading_symbol === addSymbol)) {
-      setAddSymbol(filteredInsts[0].trading_symbol);
-    }
-  }, [instFilter, instruments]);
 
   const handleAdd = async () => {
     if (!wl || !addSymbol) return;
@@ -96,10 +107,10 @@ export const MarketWatch: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ watchlist_id: wl.id, trading_symbol: addSymbol }),
       });
-      notify(`Added ${addSymbol} to ${wl.name}`);
+      toast.success(`Added ${addSymbol} to ${wl.name}`);
       await load();
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
@@ -110,10 +121,10 @@ export const MarketWatch: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ watchlist_id: wl.id, symbols }),
       });
-      notify(`Added ${res.added} instrument(s) from ${label.replace('+ ', '')}`);
+      toast.success(`Added ${res.added} instrument(s) from ${label.replace('+ ', '')}`);
       await load();
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
@@ -127,21 +138,21 @@ export const MarketWatch: React.FC = () => {
       });
       setNewWlName('');
       setActiveWlId(res.id);
-      notify(`Created watchlist "${res.name}"`);
+      toast.success(`Created watchlist "${res.name}"`);
       await load();
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
   const handleDeleteWatchlist = async (id: number) => {
     try {
       await apiRequest(`/api/market/watchlists/${id}`, { method: 'DELETE' });
-      notify('Watchlist deleted.');
+      toast.info('Watchlist deleted.');
       setActiveWlId(null);
       await load();
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
@@ -151,9 +162,9 @@ export const MarketWatch: React.FC = () => {
       const res = await apiRequest<{ synced_count: number; provider: string }>('/api/market/sync-live', { method: 'POST' });
       await load();
       await refreshCoreData();
-      notify(`Synced live/latest market data for ${res.synced_count} instruments (${res.provider}).`);
+      toast.success(`Synced live/latest market data for ${res.synced_count} instruments (${res.provider}).`);
     } catch (err: any) {
-      notify(err.message || 'Live market sync failed', false);
+      toast.error(err.message || 'Live market sync failed');
     } finally {
       setSyncing(false);
     }
@@ -165,7 +176,7 @@ export const MarketWatch: React.FC = () => {
       await apiRequest(`/api/market/watchlists/${wl.id}/item/${encodeURIComponent(sym)}`, { method: 'DELETE' });
       await load();
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
@@ -194,262 +205,301 @@ export const MarketWatch: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ trading_symbol: sym, condition: 'ABOVE', target_price: target }),
       });
-      notify(`Price alert set for ${sym} ABOVE ₹${target}`);
+      toast.success(`Price alert set for ${sym} ABOVE ₹${target}`);
     } catch (err: any) {
-      notify(err.message, false);
+      toast.error(err.message);
     }
   };
 
-  let items = [...(wl?.items || [])].map((it: any) => ({
-    ...it,
-    live: quotes[it.trading_symbol] || it.quote || {},
-  }));
+  const comboboxOptions = useMemo(
+    () =>
+      instruments.map((inst) => ({
+        value: inst.trading_symbol,
+        label: `${inst.trading_symbol} — ${inst.name}`,
+        meta: inst.exchange,
+      })),
+    [instruments]
+  );
 
-  if (sortBy === 'change_desc') items.sort((a, b) => (b.live.change_pct || 0) - (a.live.change_pct || 0));
-  if (sortBy === 'change_asc') items.sort((a, b) => (a.live.change_pct || 0) - (b.live.change_pct || 0));
-  if (sortBy === 'ltp_desc') items.sort((a, b) => (b.live.ltp || 0) - (a.live.ltp || 0));
+  const items = useMemo(() => {
+    const qLower = debouncedTableFilter.trim().toLowerCase();
+    const mapped = [...(wl?.items || [])]
+      .map((it: any, origIdx: number) => ({
+        ...it,
+        origIdx,
+        live: quotes[it.trading_symbol] || it.quote || {},
+      }))
+      .filter((it: any) => {
+        const isIndex = INDICES_SET.has(it.trading_symbol) || it.live.instrument_type === 'INDEX';
+        if (segmentTab === 'INDICES' && !isIndex) return false;
+        if (segmentTab === 'STOCKS' && isIndex) return false;
+        if (!qLower) return true;
+        return (
+          it.trading_symbol.toLowerCase().includes(qLower) ||
+          (it.live.name || '').toLowerCase().includes(qLower) ||
+          (it.live.exchange || '').toLowerCase().includes(qLower)
+        );
+      });
+
+    if (sortBy === 'change_desc') mapped.sort((a, b) => (b.live.change_pct || 0) - (a.live.change_pct || 0));
+    if (sortBy === 'change_asc') mapped.sort((a, b) => (a.live.change_pct || 0) - (b.live.change_pct || 0));
+    if (sortBy === 'ltp_desc') mapped.sort((a, b) => (b.live.ltp || 0) - (a.live.ltp || 0));
+    return mapped;
+  }, [wl, quotes, segmentTab, debouncedTableFilter, sortBy]);
+
+  const columns: DataTableColumn<any>[] = [
+    {
+      key: 'fav',
+      header: 'Fav',
+      align: 'center',
+      render: (it) => (
+        <button type="button" aria-label={`Favorite ${it.trading_symbol}`} onClick={() => toggleFav(it.id)} className="cursor-pointer">
+          <Star className={cn('w-4 h-4', it.is_favorite ? 'text-warn fill-warn' : 'text-terminal-muted')} />
+        </button>
+      ),
+    },
+    {
+      key: 'symbol',
+      header: 'Instrument',
+      sortValue: (it) => it.trading_symbol,
+      csvValue: (it) => it.trading_symbol,
+      render: (it) => (
+        <div>
+          <div className="font-semibold text-terminal-fg">{it.trading_symbol}</div>
+          <div className="text-2xs text-terminal-muted">{it.live.exchange || 'NSE'} · {it.live.name || ''}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'spark',
+      header: 'Range',
+      align: 'center',
+      hideMobile: true,
+      render: (it) => (
+        <MiniRangeSpark prev={it.live.prev_close} low={it.live.low} high={it.live.high} ltp={it.live.ltp} />
+      ),
+    },
+    {
+      key: 'ltp',
+      header: 'LTP',
+      numeric: true,
+      sortValue: (it) => it.live.ltp || 0,
+      csvValue: (it) => it.live.ltp || 0,
+      render: (it) => <span className="font-semibold text-terminal-fg">{inr(it.live.ltp || 0)}</span>,
+    },
+    {
+      key: 'change',
+      header: 'Change',
+      numeric: true,
+      sortValue: (it) => it.live.change_pct || 0,
+      csvValue: (it) => it.live.change_pct || 0,
+      render: (it) => (
+        <span className={cn('font-semibold', signClass(it.live.change_pct))}>
+          {inr(it.live.change || 0)} ({pct(it.live.change_pct || 0)})
+        </span>
+      ),
+    },
+    {
+      key: 'open',
+      header: 'Open',
+      numeric: true,
+      hideMobile: true,
+      sortValue: (it) => it.live.open || 0,
+      render: (it) => <span className="text-terminal-muted">{it.live.open ? inr(it.live.open) : '-'}</span>,
+    },
+    {
+      key: 'volume',
+      header: 'Volume',
+      numeric: true,
+      sortValue: (it) => it.live.volume || 0,
+      csvValue: (it) => it.live.volume || 0,
+      render: (it) => <span className="text-terminal-muted">{(it.live.volume || 0).toLocaleString('en-IN')}</span>,
+    },
+    {
+      key: 'trend',
+      header: 'Trend',
+      render: (it) => (
+        <Badge variant={it.live.trend === 'BULLISH' ? 'bull' : it.live.trend === 'BEARISH' ? 'bear' : 'neutral'}>
+          {it.live.trend || 'SIDEWAYS'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (it) => (
+        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+          {sortBy === 'custom' && (
+            <>
+              <button type="button" onClick={() => moveItem(it.origIdx, -1)} aria-label="Move up" className="p-1 hover:bg-terminal-card rounded text-terminal-muted cursor-pointer">
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button type="button" onClick={() => moveItem(it.origIdx, 1)} aria-label="Move down" className="p-1 hover:bg-terminal-card rounded text-terminal-muted cursor-pointer">
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+          <Button size="sm" variant="success" onClick={() => openOrderTicket({ symbol: it.trading_symbol, side: 'BUY', intent: 'OPEN_LONG', price: it.live.ltp })}>
+            Trade
+          </Button>
+          <button type="button" onClick={() => createQuickAlert(it.trading_symbol, it.live.ltp || 100)} aria-label="Set price alert" className="p-1.5 hover:bg-terminal-card rounded text-warn cursor-pointer">
+            <BellPlus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedSymbol(it.trading_symbol);
+              setActivePage('charts');
+            }}
+            aria-label="Open 5m chart"
+            className="p-1.5 hover:bg-terminal-card rounded text-accent cursor-pointer"
+          >
+            <CandlestickChart className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" onClick={() => handleRemove(it.trading_symbol)} aria-label="Remove" className="p-1.5 hover:bg-terminal-card rounded text-bear cursor-pointer">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg">Market Watch & Watchlists ({instruments.length} NSE/BSE Instruments)</h1>
-          <p className="text-xs text-terminal-muted">
-            Monitor Indian indices and NIFTY 50 / BSE bluechip stocks, organize custom watchlists, and collect live market data.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleSyncLive}
-            disabled={syncing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            {syncing ? 'Collecting Live Data...' : 'Collect Live Data'}
-          </button>
-
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
-            className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-xs text-terminal-fg"
-          >
-            <option value="custom">Sort: Custom Order</option>
-            <option value="change_desc">Top Gainers (%)</option>
-            <option value="change_asc">Top Losers (%)</option>
-            <option value="ltp_desc">Highest Price</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Watchlist Tabs + Create Watchlist */}
-      <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {watchlists.map((w) => (
-            <div key={w.id} className="inline-flex items-center">
-              <button
-                onClick={() => setActiveWlId(w.id)}
-                className={`px-3 py-1.5 rounded-lg border font-semibold ${
-                  wl?.id === w.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-terminal-bg border-terminal-border text-terminal-muted hover:text-terminal-fg'
-                }`}
-              >
-                {w.name} ({w.items?.length || 0})
-              </button>
-              {!w.is_default && (
-                <button
-                  onClick={() => handleDeleteWatchlist(w.id)}
-                  className="ml-0.5 p-1 text-red-400 hover:text-red-300"
-                  title="Delete Watchlist"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
-              )}
+    <div className="space-y-6">
+      <PageHeader
+        title={`Market Watch (${instruments.length} Instruments)`}
+        icon={<Eye className="w-5 h-5" />}
+        subtitle="Monitor Indian indices and NIFTY/BSE stocks, organize watchlists, set alerts, and sync quotes."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="success"
+              size="md"
+              loading={syncing}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+              onClick={handleSyncLive}
+            >
+              {syncing ? 'Collecting Live Data...' : 'Collect Live Data'}
+            </Button>
+            <div className="w-44">
+              <Select
+                aria-label="Sort watchlist"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                options={[
+                  { value: 'custom', label: 'Sort: Custom Order' },
+                  { value: 'change_desc', label: 'Top Gainers (%)' },
+                  { value: 'change_asc', label: 'Top Losers (%)' },
+                  { value: 'ltp_desc', label: 'Highest Price' },
+                ]}
+              />
             </div>
-          ))}
+          </div>
+        }
+      />
+
+      {/* Watchlists + Filter Tabs + Create */}
+      <Card padding="sm" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {watchlists.map((w) => (
+              <div key={w.id} className="inline-flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setActiveWlId(w.id)}
+                  className={cn(
+                    'h-8 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors',
+                    wl?.id === w.id ? 'bg-accent text-white border-accent' : 'bg-terminal-bg border-terminal-border text-terminal-muted hover:text-terminal-fg'
+                  )}
+                >
+                  {w.name} ({w.items?.length || 0})
+                </button>
+                {!w.is_default && (
+                  <button
+                    type="button"
+                    aria-label={`Delete watchlist ${w.name}`}
+                    onClick={() => handleDeleteWatchlist(w.id)}
+                    className="ml-0.5 p-1 text-bear hover:opacity-80 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="w-44">
+              <Input
+                value={newWlName}
+                onChange={(e) => setNewWlName(e.target.value)}
+                placeholder="New watchlist..."
+              />
+            </div>
+            <Button variant="secondary" size="md" leftIcon={<FolderPlus className="w-3.5 h-3.5" />} onClick={handleCreateWatchlist}>
+              New List
+            </Button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <input
-            value={newWlName}
-            onChange={(e) => setNewWlName(e.target.value)}
-            placeholder="New watchlist name..."
-            className="w-40 px-2.5 py-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-          />
-          <button
-            onClick={handleCreateWatchlist}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-fg font-semibold"
-          >
-            <FolderPlus className="w-3.5 h-3.5" /> New List
-          </button>
-        </div>
-      </div>
-
-      {/* Searchable Instrument Add + Sector Quick Packs */}
-      <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border space-y-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-3.5 h-3.5 text-terminal-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={instFilter}
-              onChange={(e) => setInstFilter(e.target.value)}
-              placeholder={`Search across ${instruments.length} companies (e.g. HDFC, Reliance, Pharma, Banking)...`}
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-terminal-border">
+          <div className="flex-1 min-w-[200px]">
+            <Input
+              leftIcon={<Search className="w-3.5 h-3.5" />}
+              value={tableFilter}
+              onChange={(e) => setTableFilter(e.target.value)}
+              placeholder="Filter watchlist symbols (debounced)..."
             />
           </div>
-          <select
-            value={addSymbol}
-            onChange={(e) => setAddSymbol(e.target.value)}
-            className="min-w-[240px] px-3 py-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg"
-          >
-            {filteredInsts.map((inst) => (
-              <option key={inst.trading_symbol} value={inst.trading_symbol}>
-                {inst.trading_symbol} — {inst.name} ({inst.exchange})
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={handleAdd}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add
-          </button>
+          <SegmentedTabs
+            layoutId="watchlist-segment-tabs"
+            value={segmentTab}
+            onChange={setSegmentTab}
+            options={[
+              { value: 'ALL', label: 'All' },
+              { value: 'INDICES', label: 'Indices' },
+              { value: 'STOCKS', label: 'Stocks' },
+            ]}
+          />
+          <div className="w-60">
+            <Combobox
+              ariaLabel="Add symbol to watchlist"
+              mono
+              value={addSymbol}
+              onChange={setAddSymbol}
+              options={comboboxOptions}
+            />
+          </div>
+          <Button variant="primary" size="md" leftIcon={<Plus className="w-3.5 h-3.5" />} onClick={handleAdd}>
+            Add
+          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-terminal-muted mr-1">Quick Add Sector Packs:</span>
+          <span className="tp-label mr-1">Sector Packs:</span>
           {PACKS.map((pk) => (
-            <button
-              key={pk.label}
-              onClick={() => handleBulkAdd(pk.label, pk.symbols)}
-              className="px-2.5 py-1 rounded bg-terminal-bg border border-terminal-border hover:border-blue-500 text-terminal-fg text-[11px]"
-            >
+            <Button key={pk.label} variant="ghost" size="sm" onClick={() => handleBulkAdd(pk.label, pk.symbols)}>
               {pk.label}
-            </button>
+            </Button>
           ))}
         </div>
-      </div>
+      </Card>
 
-      {msg && (
-        <div
-          className={`p-2.5 rounded-lg border text-xs ${
-            msg.ok ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500' : 'bg-red-500/15 border-red-500/40 text-red-400'
-          }`}
-        >
-          {msg.text}
-        </div>
-      )}
-
-      <div className="rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-        <table className="w-full text-xs text-left">
-          <thead className="bg-terminal-card text-terminal-muted border-b border-terminal-border whitespace-nowrap">
-            <tr>
-              <th className="px-3 py-2.5">Fav</th>
-              <th className="px-3 py-2.5">Instrument</th>
-              <th className="px-3 py-2.5 text-right">LTP</th>
-              <th className="px-3 py-2.5 text-right">Change</th>
-              <th className="px-3 py-2.5 text-right">Open</th>
-              <th className="px-3 py-2.5 text-right">High / Low</th>
-              <th className="px-3 py-2.5 text-right">Volume</th>
-              <th className="px-3 py-2.5">Trend</th>
-              <th className="px-3 py-2.5">Source / Freshness</th>
-              <th className="px-3 py-2.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-terminal-border/60">
-            {items.map((it: any, idx: number) => {
-              const q = it.live;
-              const pos = (q.change || 0) >= 0;
-              return (
-                <tr key={it.id} className="hover:bg-terminal-card/60">
-                  <td className="px-3 py-2.5">
-                    <button onClick={() => toggleFav(it.id)}>
-                      <Star className={`w-4 h-4 ${it.is_favorite ? 'text-amber-400 fill-amber-400' : 'text-terminal-muted'}`} />
-                    </button>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="font-semibold text-terminal-fg">{it.trading_symbol}</div>
-                    <div className="text-[10px] text-terminal-muted">{q.exchange || 'NSE'} · {q.name || ''}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono font-semibold text-terminal-fg">
-                    ₹{(q.ltp || 0).toLocaleString('en-IN')}
-                  </td>
-                  <td className={`px-3 py-2.5 text-right font-mono ${pos ? 'text-emerald-500' : 'text-red-500'}`}>
-                    {pos ? '+' : ''}{(q.change || 0).toFixed(2)} ({(q.change_pct || 0).toFixed(2)}%)
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">₹{q.open || '-'}</td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
-                    {q.high || '-'} / {q.low || '-'}
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-terminal-muted">
-                    {(q.volume || 0).toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                        q.trend === 'BULLISH'
-                          ? 'bg-emerald-500/15 text-emerald-500'
-                          : q.trend === 'BEARISH'
-                          ? 'bg-red-500/15 text-red-500'
-                          : 'bg-terminal-card text-terminal-muted'
-                      }`}
-                    >
-                      {q.trend || 'SIDEWAYS'}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-[11px] text-amber-500 whitespace-nowrap">
-                    {q.provider || 'HISTORICAL_REPLAY'} ({q.freshness || 'FRESH'})
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1">
-                      {sortBy === 'custom' && (
-                        <>
-                          <button onClick={() => moveItem(idx, -1)} className="p-1 hover:bg-terminal-card rounded text-terminal-muted" title="Move Up">
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button onClick={() => moveItem(idx, 1)} className="p-1 hover:bg-terminal-card rounded text-terminal-muted" title="Move Down">
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                      <button
-                        onClick={() => openOrderTicket({ symbol: it.trading_symbol, side: 'BUY', intent: 'OPEN_LONG', price: q.ltp })}
-                        className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold"
-                        title="Open Order Ticket"
-                      >
-                        Trade
-                      </button>
-                      <button
-                        onClick={() => createQuickAlert(it.trading_symbol, q.ltp || 100)}
-                        className="p-1 hover:bg-terminal-card rounded text-amber-500"
-                        title="Set +0.5% Price Alert"
-                      >
-                        <BellPlus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          setSelectedSymbol(it.trading_symbol);
-                          setActivePage('charts');
-                        }}
-                        className="p-1 hover:bg-terminal-card rounded text-blue-500"
-                        title="Open 5m Chart"
-                      >
-                        <CandlestickChart className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleRemove(it.trading_symbol)}
-                        className="p-1 hover:bg-terminal-card rounded text-red-500"
-                        title="Remove"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={columns}
+        data={items}
+        rowKey={(it) => it.id}
+        loading={loading && watchlists.length === 0}
+        exportFileName="tradepulse-watchlist.csv"
+        emptyState={
+          <EmptyState
+            icon={<Eye className="w-5 h-5" />}
+            title="No symbols match this view"
+            description="Add an instrument above or switch segment filters."
+          />
+        }
+      />
     </div>
   );
 };

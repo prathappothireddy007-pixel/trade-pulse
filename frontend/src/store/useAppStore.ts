@@ -50,6 +50,8 @@ interface AppState {
   brokerConnections: BrokerConnectionItem[];
   tradingFunds: TradingFundsInfo | null;
   recentOrders: OrderItem[];
+  lastUpdatedAt: number | null;
+  lastFilledPositionId: number | null;
   orderTicket: {
     open: boolean;
     symbol?: string;
@@ -82,6 +84,7 @@ interface AppState {
   register: (email: string, full_name: string, password: string, username?: string) => Promise<void>;
   completeBrokerHandoff: (code: string) => Promise<void>;
   updateUserLocal: (partial: Partial<UserInfo>) => void;
+  setLastFilledPositionId: (id: number | null) => void;
   logout: () => void;
   refreshCoreData: () => Promise<void>;
   updateQuotesBatch: (batch: QuoteItem[]) => void;
@@ -113,6 +116,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   brokerConnections: [],
   tradingFunds: null,
   recentOrders: [],
+  lastUpdatedAt: null,
+  lastFilledPositionId: null,
   orderTicket: { open: false },
   preliveModalTarget: null,
 
@@ -236,6 +241,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       user: s.user ? { ...s.user, ...partial } : s.user,
     })),
 
+  setLastFilledPositionId: (lastFilledPositionId) => set({ lastFilledPositionId }),
+
   completeBrokerHandoff: async (code) => {
     const res = await apiRequest<{ access_token: string; user: UserInfo }>('/api/auth/broker-handoff', {
       method: 'POST',
@@ -286,6 +293,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         brokerConnections: brokersRes,
         tradingFunds: fundsRes,
         recentOrders: ordersRes,
+        lastUpdatedAt: Date.now(),
       });
     } catch {
       // handled per request
@@ -297,7 +305,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const q of batch) {
       next[q.trading_symbol] = q;
     }
-    set({ quotes: next });
+    set({ quotes: next, lastUpdatedAt: Date.now() });
   },
 
   pushAlert: (alert) => {

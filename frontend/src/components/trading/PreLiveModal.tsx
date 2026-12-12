@@ -2,12 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert, X, XCircle } from 'lucide-react';
 import { apiRequest } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
+import { cn } from '../../lib/cn';
+import { Button, toast } from '../ui';
 
 export const PreLiveModal: React.FC = () => {
   const { preliveModalTarget, closePreliveModal, changeTradingMode, setActivePage } = useAppStore();
   const [checklist, setChecklist] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [ackChecked, setAckChecked] = useState(false);
+  const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -29,23 +32,33 @@ export const PreLiveModal: React.FC = () => {
 
   const activate = async () => {
     setError(null);
+    setActivating(true);
     try {
       await changeTradingMode(preliveModalTarget, true);
+      toast.success(`Activated ${preliveModalTarget}`);
       closePreliveModal();
     } catch (err: any) {
       setError(err.message || 'Activation failed.');
+      toast.error(err.message || 'Activation failed.');
+    } finally {
+      setActivating(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 overflow-y-auto">
-      <div className="w-full max-w-2xl rounded-2xl bg-terminal-surface border border-red-500/50 shadow-2xl overflow-hidden text-xs">
-        <div className="px-5 py-4 bg-red-950/60 border-b border-red-500/40 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm font-bold text-red-200">
-            <ShieldAlert className="w-5 h-5 text-red-400" />
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto" role="dialog" aria-modal="true">
+      <div className="w-full max-w-2xl rounded-2xl bg-terminal-surface border border-bear/45 shadow-card-hover overflow-hidden text-xs">
+        <div className="px-5 py-4 bg-bear/15 border-b border-bear/35 flex items-center justify-between">
+          <div className="flex items-center gap-2 font-display text-sm font-bold text-bear">
+            <ShieldAlert className="w-5 h-5" />
             Pre-Live Activation Checklist ({preliveModalTarget})
           </div>
-          <button onClick={closePreliveModal} className="text-red-200 hover:text-white">
+          <button
+            type="button"
+            aria-label="Close checklist"
+            onClick={closePreliveModal}
+            className="p-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-muted hover:text-terminal-fg cursor-pointer"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -65,14 +78,15 @@ export const PreLiveModal: React.FC = () => {
                 .map((c) => (
                   <div
                     key={c.key}
-                    className={`p-3 rounded-xl border flex items-start gap-2.5 ${
-                      c.passed ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'
-                    }`}
+                    className={cn(
+                      'p-3 rounded-xl border flex items-start gap-2.5',
+                      c.passed ? 'bg-bull/10 border-bull/30' : 'bg-bear/10 border-bear/30'
+                    )}
                   >
                     {c.passed ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                      <CheckCircle2 className="w-4 h-4 text-bull shrink-0 mt-0.5" />
                     ) : (
-                      <XCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                      <XCircle className="w-4 h-4 text-bear shrink-0 mt-0.5" />
                     )}
                     <div className="min-w-0">
                       <div className="font-semibold text-terminal-fg">{c.label}</div>
@@ -84,30 +98,32 @@ export const PreLiveModal: React.FC = () => {
           )}
 
           {!eligible && !loading && (
-            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-400 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 rounded-xl bg-warn/15 border border-warn/40 text-warn flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                Complete failing checks in Broker Connections or Risk Management first.
+                Complete failing checks in Trading Accounts or Risk Management first.
               </span>
               <div className="flex gap-2">
-                <button
+                <Button
+                  size="sm"
+                  variant="secondary"
                   onClick={() => {
                     closePreliveModal();
                     setActivePage('brokers');
                   }}
-                  className="px-2.5 py-1 rounded bg-terminal-card border border-terminal-border text-terminal-fg font-semibold"
                 >
                   Open Brokers
-                </button>
-                <button
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
                   onClick={() => {
                     closePreliveModal();
                     setActivePage('risk');
                   }}
-                  className="px-2.5 py-1 rounded bg-terminal-card border border-terminal-border text-terminal-fg font-semibold"
                 >
                   Open Risk
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -120,26 +136,22 @@ export const PreLiveModal: React.FC = () => {
               disabled={!eligible}
               className="mt-0.5"
             />
-            <span className="text-terminal-fg">
+            <span className="text-terminal-fg leading-snug">
               I understand real capital is at risk, stop-loss fills are not guaranteed during market gaps or illiquidity, and I authorize{' '}
               <strong>{preliveModalTarget}</strong> mode on my verified broker account.
             </span>
           </label>
 
-          {error && <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-400">{error}</div>}
+          {error && <div className="p-2.5 rounded-lg bg-bear/15 border border-bear/40 text-bear">{error}</div>}
         </div>
 
         <div className="px-5 py-3 bg-terminal-card border-t border-terminal-border flex justify-end gap-2">
-          <button onClick={closePreliveModal} className="px-4 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg">
+          <Button variant="secondary" onClick={closePreliveModal}>
             Stay Safe (Cancel)
-          </button>
-          <button
-            onClick={activate}
-            disabled={!eligible || !ackChecked}
-            className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold"
-          >
+          </Button>
+          <Button variant="danger" loading={activating} disabled={!eligible || !ackChecked} onClick={activate}>
             Activate {preliveModalTarget}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

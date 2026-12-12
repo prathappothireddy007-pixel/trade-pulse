@@ -1,117 +1,152 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, Download } from 'lucide-react';
 import { apiRequest, downloadWithAuth } from '../services/api';
+import { cn } from '../lib/cn';
+import { inr, pct, signClass } from '../lib/format';
+import {
+  Button,
+  Card,
+  CardSkeleton,
+  DataTable,
+  DataTableColumn,
+  EmptyState,
+  PageHeader,
+  SegmentedTabs,
+  StatTile,
+  toast,
+} from '../components/ui';
 
 export const ReportsAnalytics: React.FC = () => {
   const [modeFilter, setModeFilter] = useState<'PAPER' | 'LIVE'>('PAPER');
   const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
 
   const load = async () => {
-    const res = await apiRequest(`/api/portfolio/analytics?mode=${modeFilter}`);
-    setData(res);
+    setLoading(true);
+    try {
+      const res = await apiRequest(`/api/portfolio/analytics?mode=${modeFilter}`);
+      setData(res);
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     load().catch(() => {});
   }, [modeFilter]);
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-blue-500" /> Reports & Trading Performance Analytics
-          </h1>
-          <p className="text-xs text-terminal-muted">
-            Simulated Paper performance and Real Live performance are strictly separated. Computed from confirmed records only.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2 text-xs">
-          <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value as any)} className="px-3 py-1.5 rounded-lg bg-terminal-surface border border-terminal-border text-terminal-fg">
-            <option value="PAPER">Paper Trading (Simulated)</option>
-            <option value="LIVE">Live Trading (Real)</option>
-          </select>
-          <button
-            onClick={() => downloadWithAuth(`/api/portfolio/reports/export/csv?mode=${modeFilter}`, `analytics_${modeFilter.toLowerCase()}.csv`)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-fg"
-          >
-            <Download className="w-3.5 h-3.5" /> CSV
-          </button>
-          <button
-            onClick={() => downloadWithAuth(`/api/portfolio/reports/export/pdf?mode=${modeFilter}`, `analytics_${modeFilter.toLowerCase()}.pdf`)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-terminal-card border border-terminal-border text-terminal-fg"
-          >
-            <Download className="w-3.5 h-3.5" /> PDF
-          </button>
-        </div>
-      </div>
+  const strategyCols: DataTableColumn<any>[] = [
+    { key: 'strategy', header: 'Strategy', sortValue: (s) => s.strategy, csvValue: (s) => s.strategy, render: (s) => <span className="font-semibold text-terminal-fg">{s.strategy}</span> },
+    { key: 'trades', header: 'Trades', numeric: true, sortValue: (s) => s.trades, csvValue: (s) => s.trades, render: (s) => s.trades },
+    { key: 'win_rate', header: 'Win Rate', numeric: true, sortValue: (s) => s.win_rate, csvValue: (s) => s.win_rate, render: (s) => pct(s.win_rate, 1, false) },
+    { key: 'net_pnl', header: 'Net P&L', numeric: true, sortValue: (s) => s.net_pnl, csvValue: (s) => s.net_pnl, render: (s) => <span className={signClass(s.net_pnl)}>{inr(s.net_pnl)}</span> },
+  ];
 
-      {data && (
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Reports & Performance Analytics"
+        icon={<BarChart3 className="w-5 h-5" />}
+        subtitle="Simulated Paper and Real Live performance remain strictly separated. Computed from confirmed records only."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedTabs
+              layoutId="analytics-mode-tabs"
+              value={modeFilter}
+              onChange={(v) => setModeFilter(v as 'PAPER' | 'LIVE')}
+              options={[
+                { value: 'PAPER', label: 'Paper (Simulated)' },
+                { value: 'LIVE', label: 'Live (Real)' },
+              ]}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Download className="w-3.5 h-3.5" />}
+              onClick={() => downloadWithAuth(`/api/portfolio/reports/export/csv?mode=${modeFilter}`, `analytics_${modeFilter.toLowerCase()}.csv`)}
+            >
+              CSV
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Download className="w-3.5 h-3.5" />}
+              onClick={() => downloadWithAuth(`/api/portfolio/reports/export/pdf?mode=${modeFilter}`, `analytics_${modeFilter.toLowerCase()}.pdf`)}
+            >
+              PDF
+            </Button>
+          </div>
+        }
+      />
+
+      {loading && !data ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} />)}
+        </div>
+      ) : data && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-            <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-              <div className="text-terminal-muted">Closed Trades</div>
-              <div className="mt-1 text-base font-bold font-mono text-terminal-fg">{data.total_closed_trades}</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-              <div className="text-terminal-muted">Win Rate</div>
-              <div className="mt-1 text-base font-bold font-mono text-blue-500">{data.win_rate}%</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-              <div className="text-terminal-muted">Net Realized P&L</div>
-              <div className={`mt-1 text-base font-bold font-mono ${data.net_realized_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                ₹{data.net_realized_pnl.toLocaleString('en-IN')}
-              </div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-              <div className="text-terminal-muted">Costs & Slippage</div>
-              <div className="mt-1 text-xs font-mono text-amber-500">
-                Charges: ₹{data.total_transaction_costs} | Slip: ₹{data.total_slippage}
-              </div>
-            </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <StatTile label="Closed Trades" value={String(data.total_closed_trades)} />
+            <StatTile label="Win Rate" value={pct(data.win_rate, 1, false)} accent={data.win_rate >= 50 ? 'bull' : 'default'} />
+            <StatTile
+              label="Net Realized P&L"
+              value={inr(data.net_realized_pnl)}
+              accent={data.net_realized_pnl >= 0 ? 'bull' : 'bear'}
+            />
+            <StatTile
+              label="Costs & Slippage"
+              value={inr(data.total_transaction_costs)}
+              hint={`Slippage: ${inr(data.total_slippage)}`}
+            />
           </div>
 
-          <div className="grid md:grid-cols-2 gap-4 text-xs">
-            <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-              <h3 className="text-sm font-semibold text-terminal-fg mb-2">Strategy-Wise Performance</h3>
-              {data.strategy_performance.length === 0 ? (
-                <p className="text-terminal-muted">No closed strategy trades yet.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {data.strategy_performance.map((sp: any) => (
-                    <div key={sp.strategy} className="flex justify-between p-2 rounded bg-terminal-bg border border-terminal-border">
-                      <span className="text-terminal-fg font-medium">{sp.strategy} ({sp.trades})</span>
-                      <span className={`font-mono font-semibold ${sp.net_pnl >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                        ₹{sp.net_pnl} ({sp.win_rate}% WR)
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+          <div className="grid md:grid-cols-2 gap-4">
+            <Card title="Strategy-Wise Performance" padding="none">
+              <div className="p-3">
+                <DataTable
+                  columns={strategyCols}
+                  data={data.strategy_performance || []}
+                  rowKey={(sp, i) => `${sp.strategy}-${i}`}
+                  exportFileName={`strategy_perf_${modeFilter.toLowerCase()}.csv`}
+                  emptyState={
+                    <EmptyState
+                      icon={<BarChart3 className="w-5 h-5" />}
+                      title="No closed strategy trades yet"
+                      description="Complete trades in Paper or Live mode to break down performance per strategy."
+                    />
+                  }
+                />
+              </div>
+            </Card>
 
-            <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border overflow-x-auto">
-              <h3 className="text-sm font-semibold text-terminal-fg mb-2">Daily P&L Calendar Heatmap</h3>
+            <Card title="Daily P&L Calendar Heatmap">
               {data.daily_pnl.length === 0 ? (
-                <p className="text-terminal-muted">Close trades to populate daily heatmap blocks.</p>
+                <EmptyState
+                  icon={<BarChart3 className="w-5 h-5" />}
+                  title="No daily P&L records yet"
+                  description="Close trades to populate daily profit and drawdown heatmap blocks."
+                />
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {data.daily_pnl.map((d: any) => (
                     <div
                       key={d.date}
-                      className={`px-3 py-2 rounded-lg border font-mono ${
+                      className={cn(
+                        'px-3 py-2 rounded-xl border tp-num text-xs',
                         d.pnl >= 0
-                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500'
-                          : 'bg-red-500/15 border-red-500/40 text-red-500'
-                      }`}
+                          ? 'bg-bull/15 border-bull/35 text-bull'
+                          : 'bg-bear/15 border-bear/35 text-bear'
+                      )}
                     >
-                      <div className="text-[10px] opacity-80">{d.date}</div>
-                      <div className="font-bold">₹{d.pnl}</div>
+                      <div className="text-2xs opacity-80">{d.date}</div>
+                      <div className="font-bold mt-0.5">{inr(d.pnl)}</div>
                     </div>
                   ))}
                 </div>
               )}
-            </div>
+            </Card>
           </div>
         </>
       )}

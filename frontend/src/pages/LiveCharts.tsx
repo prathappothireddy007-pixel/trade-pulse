@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CandlestickChart } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import { FinancialChart } from '../components/charts/FinancialChart';
+import { Badge, Card, Combobox, EmptyState, PageHeader } from '../components/ui';
 
 export const LiveCharts: React.FC = () => {
   const { selectedSymbol, setSelectedSymbol, selectedTimeframe, setSelectedTimeframe, portfolioSummary } = useAppStore();
@@ -19,27 +21,34 @@ export const LiveCharts: React.FC = () => {
       .catch(() => {});
   }, [selectedSymbol, selectedTimeframe]);
 
+  const symbolOptions = useMemo(
+    () =>
+      instruments.map((inst) => ({
+        value: inst.trading_symbol,
+        label: `${inst.trading_symbol} (${inst.exchange})`,
+        meta: inst.instrument_type,
+      })),
+    [instruments]
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-terminal-fg">Live Candlestick Chart & Technical Analysis</h1>
-          <p className="text-xs text-terminal-muted">
-            Exchange-session aligned IST candles (5-minute default). Forming candle is separated from closed bars.
-          </p>
-        </div>
-        <select
-          value={selectedSymbol}
-          onChange={(e) => setSelectedSymbol(e.target.value)}
-          className="px-3 py-2 rounded-lg bg-terminal-surface border border-terminal-border text-sm font-semibold text-terminal-fg"
-        >
-          {instruments.map((inst) => (
-            <option key={inst.trading_symbol} value={inst.trading_symbol}>
-              {inst.trading_symbol} ({inst.exchange})
-            </option>
-          ))}
-        </select>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Live Candlestick Chart & Technical Analysis"
+        icon={<CandlestickChart className="w-5 h-5" />}
+        subtitle="Exchange-session aligned IST candles (5-minute default). Forming candle is separated from closed bars."
+        actions={
+          <div className="w-60">
+            <Combobox
+              ariaLabel="Select chart symbol"
+              mono
+              value={selectedSymbol}
+              onChange={setSelectedSymbol}
+              options={symbolOptions}
+            />
+          </div>
+        }
+      />
 
       <FinancialChart
         symbol={selectedSymbol}
@@ -51,36 +60,39 @@ export const LiveCharts: React.FC = () => {
         height={540}
       />
 
-      <div className="rounded-xl bg-terminal-surface border border-terminal-border p-4">
-        <h3 className="text-sm font-semibold text-terminal-fg mb-2">
-          Detected Candlestick Patterns ({selectedSymbol} · {selectedTimeframe})
-        </h3>
+      <Card title={`Detected Candlestick Patterns (${selectedSymbol} · ${selectedTimeframe})`}>
         {patterns.length === 0 ? (
-          <p className="text-xs text-terminal-muted">No classic patterns detected in recent candles.</p>
+          <EmptyState
+            icon={<CandlestickChart className="w-5 h-5" />}
+            title="No recent candlestick patterns detected"
+            description="Classic reversal and continuation patterns appear automatically as bars complete."
+          />
         ) : (
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
             {patterns
               .slice(-9)
               .reverse()
               .map((p, idx) => (
-                <div key={idx} className="p-3 rounded-lg bg-terminal-bg border border-terminal-border text-xs">
-                  <div className="flex items-center justify-between">
+                <div key={idx} className="p-3 rounded-xl bg-terminal-bg border border-terminal-border text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
                     <span
                       className={`font-bold ${
-                        p.bias === 'BULLISH' ? 'text-emerald-500' : p.bias === 'BEARISH' ? 'text-red-500' : 'text-amber-500'
+                        p.bias === 'BULLISH' ? 'text-bull' : p.bias === 'BEARISH' ? 'text-bear' : 'text-warn'
                       }`}
                     >
                       {p.pattern}
                     </span>
-                    <span className="text-[10px] text-terminal-muted">{p.volume_confirmed ? 'Vol Confirmed' : 'Low Vol'}</span>
+                    <Badge variant={p.volume_confirmed ? 'bull' : 'neutral'}>
+                      {p.volume_confirmed ? 'Vol Confirmed' : 'Low Vol'}
+                    </Badge>
                   </div>
-                  <div className="text-[10px] text-terminal-muted mt-0.5">{p.start_time}</div>
-                  <p className="mt-1 text-terminal-fg">{p.explanation}</p>
+                  <div className="text-2xs text-terminal-muted tp-num">{p.start_time}</div>
+                  <p className="text-terminal-fg leading-snug">{p.explanation}</p>
                 </div>
               ))}
           </div>
         )}
-      </div>
+      </Card>
     </div>
   );
 };

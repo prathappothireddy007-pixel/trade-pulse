@@ -1,10 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, Activity, ShieldCheck, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Activity, ArrowDownRight, ArrowUpRight, Check, Minus, Plus, Zap } from 'lucide-react';
 import { apiRequest } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import { FinancialChart } from '../components/charts/FinancialChart';
-import { InfoTooltip } from '../components/common/InfoTooltip';
+import { InfoTooltip } from '../components/ui/Tooltip';
 import { TRANSLATIONS } from '../i18n/translations';
+import { cn } from '../lib/cn';
+import { compactInr, inr, pct, relativeTime, signClass } from '../lib/format';
+import { fadeUp, staggerContainer } from '../lib/motion';
+import {
+  Badge,
+  Button,
+  Card,
+  CardSkeleton,
+  Combobox,
+  EmptyState,
+  SegmentedTabs,
+  StatTile,
+  toast,
+} from '../components/ui';
 
 export const OverviewDashboard: React.FC = () => {
   const {
@@ -20,27 +35,26 @@ export const OverviewDashboard: React.FC = () => {
     language,
     user,
     tradingFunds,
-    recentOrders,
     openOrderTicket,
     brokerConnections,
-    marketStatus,
+    setLastFilledPositionId,
   } = useAppStore();
 
   const [chartType, setChartType] = useState('candlestick');
   const [signals, setSignals] = useState<any[]>([]);
   const [ticketOptions, setTicketOptions] = useState<{ trading_symbol: string; label: string; lot_size: number }[]>([]);
   const [orderSymbol, setOrderSymbol] = useState('RELIANCE');
-  const [orderQty, setOrderQty] = useState(10);
+  const [orderQty, setOrderQty] = useState(1);
   const [orderSide, setOrderSide] = useState<'BUY' | 'SELL'>('BUY');
   const [preview, setPreview] = useState<any>(null);
-  const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [orderSuccessDraw, setOrderSuccessDraw] = useState(false);
 
   const t = TRANSLATIONS[language];
   const indices = ['NIFTY 50', 'BANKNIFTY', 'FINNIFTY', 'SENSEX', 'BANKEX', 'MIDCPNIFTY'];
 
   useEffect(() => {
     apiRequest('/api/strategies/signals?limit=6').then(setSignals).catch(() => {});
-    // Build ticket instrument choices: ATM option for NIFTY 50 + popular NSE stocks
     Promise.all([
       apiRequest('/api/options/chain?underlying=NIFTY%2050&strikes=2').catch(() => null),
       apiRequest('/api/market/instruments').catch(() => []),
@@ -64,6 +78,18 @@ export const OverviewDashboard: React.FC = () => {
     });
   }, []);
 
+  // Keyboard shortcuts: B -> BUY, S -> SELL when focus is outside inputs
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'b') setOrderSide('BUY');
+      if (e.key.toLowerCase() === 's') setOrderSide('SELL');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   useEffect(() => {
     if (!orderSymbol) return;
     const params = new URLSearchParams({
@@ -78,12 +104,12 @@ export const OverviewDashboard: React.FC = () => {
   }, [orderSymbol, orderSide, orderQty]);
 
   const placeQuickPaperOrder = async () => {
-    setOrderFeedback(null);
     const mode = user?.trading_mode || 'PAPER';
     const isLive = mode === 'MANUAL_LIVE' || mode === 'AUTO_LIVE' || mode === 'LIVE';
     if (isLive && !window.confirm(`Confirm REAL-MONEY LIVE ${orderSide} order: ${orderQty} qty of ${orderSymbol}?`)) {
       return;
     }
+    setSubmitting(true);
     try {
       const res = await apiRequest('/api/trading/orders', {
         method: 'POST',
@@ -96,104 +122,155 @@ export const OverviewDashboard: React.FC = () => {
           reason: 'Quick Dashboard Order',
         }),
       });
-      setOrderFeedback(`${res.status}: ${res.trading_symbol} (${res.filled_quantity}/${res.quantity})`);
+      setOrderSuccessDraw(true);
+      setTimeout(() => setOrderSuccessDraw(false), 1400);
+      toast.success(`${res.status}: ${res.trading_symbol} (${res.filled_quantity}/${res.quantity} filled)`);
       await refreshCoreData();
+      const updated = useAppStore.getState().portfolioSummary?.open_positions || [];
+      const matched = updated.find((p: any) => p.trading_symbol === res.trading_symbol);
+      if (matched?.id) {
+        setLastFilledPositionId(matched.id);
+        setTimeout(() => setLastFilledPositionId(null), 2600);
+      }
     } catch (err: any) {
-      setOrderFeedback(`Error: ${err.message}`);
+      toast.error(err.message || 'Order rejected.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const openPositions = portfolioSummary?.open_positions || [];
   const maxAllowed = preview?.max_qty ?? 0;
+  const lotSize = Math.max(1, Number(preview?.lot_size || 1));
   const selQuote = quotes[selectedSymbol];
-  const activeLiveBroker = brokerConnections.find((b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED');
+  const activeLiveBroker = brokerConnections.find(
+    (b) => b.broker_name !== 'SIMULATED' && b.is_enabled && b.status === 'CONNECTED'
+  );
+
+  const comboboxOptions = useMemo(
+    () =>
+      ticketOptions.map((o) => ({
+        value: o.trading_symbol,
+        label: o.label,
+        meta: o.lot_size > 1 ? `Lot ${o.lot_size}` : undefined,
+      })),
+    [ticketOptions]
+  );
+
+  const equityVal = Number(portfolioSummary?.account_equity ?? 1000000);
+  const todayPnlVal = Number(portfolioSummary?.today_pnl ?? 0);
+  const availMarginVal = Number(tradingFunds?.available_margin ?? portfolioSummary?.available_funds ?? 1000000);
+  const usedMarginVal = Number(portfolioSummary?.used_margin ?? 0);
+
+  const niftyHist = useMemo(() => {
+    const base = quotes['NIFTY 50']?.prev_close || 25000;
+    const cur = quotes['NIFTY 50']?.ltp || base;
+    return [base * 0.996, base, (base + cur) / 2, cur * 0.998, cur];
+  }, [quotes]);
+
+  const bidPrice = Number(selQuote?.bid_price || selQuote?.ltp || 0);
+  const askPrice = Number(selQuote?.ask_price || selQuote?.ltp || 0);
+  const spread = Math.max(0, askPrice - bidPrice);
+  const dayRangeSpan = Math.max((selQuote?.high || 1) - (selQuote?.low || 0), 0.01);
+  const dayPositionPct = selQuote
+    ? Math.min(100, Math.max(0, ((selQuote.ltp - selQuote.low) / dayRangeSpan) * 100))
+    : 50;
 
   return (
-    <div className="space-y-4">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+    <motion.div variants={staggerContainer} initial="initial" animate="animate" className="space-y-6">
+      {/* Row 1: 4 Hero KPI StatTiles */}
+      <motion.div variants={fadeUp} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {!portfolioSummary ? (
+          <>
+            <CardSkeleton />
+            <CardSkeleton />
+            <CardSkeleton />
+            <CardSkeleton />
+          </>
+        ) : (
+          <>
+            <StatTile
+              label={t.accountEquity}
+              value={compactInr(equityVal)}
+              numericValue={equityVal}
+              formatValue={(n) => inr(n)}
+              delta={pct(((equityVal - 1000000) / 1000000) * 100)}
+              deltaPositive={equityVal >= 1000000}
+              sparkline={[1000000, equityVal * 0.998, equityVal]}
+              hint={activeLiveBroker ? `${activeLiveBroker.display_name} Live` : 'Virtual ₹10L Paper Account'}
+              onClick={() => setActivePage('portfolio')}
+            />
+            <StatTile
+              label={t.todayPnl}
+              value={inr(todayPnlVal)}
+              numericValue={todayPnlVal}
+              formatValue={(n) => inr(n)}
+              delta={todayPnlVal >= 0 ? 'Profit' : 'Drawdown'}
+              deltaPositive={todayPnlVal >= 0}
+              sparkline={[0, todayPnlVal * 0.4, todayPnlVal * 0.85, todayPnlVal]}
+              hint={`Used Margin: ${compactInr(usedMarginVal)}`}
+              accent={todayPnlVal >= 0 ? 'bull' : 'bear'}
+              onClick={() => setActivePage('analytics')}
+            />
+            <StatTile
+              label={t.availableFunds}
+              value={compactInr(availMarginVal)}
+              numericValue={availMarginVal}
+              formatValue={(n) => inr(n)}
+              delta={activeLiveBroker ? 'Synced' : 'Ready'}
+              deltaPositive={true}
+              sparkline={niftyHist}
+              hint={`${t.usedMargin}: ${inr(usedMarginVal)}`}
+              onClick={() => setActivePage('risk')}
+            />
+            <StatTile
+              label={t.openPositions}
+              value={String(openPositions.length)}
+              numericValue={openPositions.length}
+              formatValue={(n) => String(Math.round(n))}
+              delta={openPositions.length > 0 ? 'Active' : 'Flat'}
+              deltaPositive={openPositions.length > 0 ? null : true}
+              hint="Click to manage live positions"
+              onClick={() => setActivePage('positions')}
+            />
+          </>
+        )}
+      </motion.div>
+
+      {/* Row 2: Compact Horizontal Index Strip */}
+      <motion.div variants={fadeUp} className="flex items-center gap-2.5 overflow-x-auto pb-1">
         {indices.map((sym) => {
           const q = quotes[sym];
           if (!q) return null;
           const pos = q.change >= 0;
+          const active = selectedSymbol === sym;
           return (
             <button
               key={sym}
+              type="button"
               onClick={() => setSelectedSymbol(sym)}
-              className={`text-left p-3 rounded-xl border transition ${
-                selectedSymbol === sym
-                  ? 'bg-terminal-card border-blue-500/70'
-                  : 'bg-terminal-surface border-terminal-border hover:border-blue-500/40'
-              }`}
+              className={cn(
+                'shrink-0 flex items-center gap-3 px-3.5 py-2 rounded-xl border transition-all cursor-pointer text-left',
+                active
+                  ? 'bg-terminal-card-hi border-accent/60 shadow-glow'
+                  : 'bg-terminal-surface border-terminal-border hover:border-terminal-border-hi'
+              )}
             >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-terminal-muted">{sym}</span>
-                <span className="text-[10px] text-terminal-muted">{q.exchange}</span>
+              <div>
+                <div className="tp-label">{sym}</div>
+                <div className="tp-num text-sm font-bold text-terminal-fg mt-0.5">{inr(q.ltp)}</div>
               </div>
-              <div className="mt-1.5 text-base font-bold font-mono tabular-nums text-terminal-fg">
-                {q.ltp.toLocaleString('en-IN')}
-              </div>
-              <div className={`mt-0.5 flex items-center gap-1 text-xs font-mono ${pos ? 'text-emerald-500' : 'text-red-500'}`}>
+              <div className={cn('tp-num text-xs font-semibold flex items-center gap-0.5', pos ? 'text-bull' : 'text-bear')}>
                 {pos ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
-                <span>
-                  {pos ? '+' : ''}
-                  {q.change.toFixed(2)} ({q.change_pct.toFixed(2)}%)
-                </span>
+                <span>{pct(q.change_pct)}</span>
               </div>
             </button>
           );
         })}
-      </div>
+      </motion.div>
 
-      {/* Account Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-xs text-terminal-muted flex items-center">
-            {t.availableFunds}
-            <InfoTooltip text="Virtual cash balance available for opening new paper positions." />
-          </div>
-          <div className="mt-1 text-lg font-bold font-mono text-terminal-fg">
-            ₹{(tradingFunds?.available_margin ?? portfolioSummary?.available_funds ?? 1000000).toLocaleString('en-IN')}
-          </div>
-          <div className="text-[10px] text-terminal-muted">
-            {activeLiveBroker ? activeLiveBroker.display_name : 'Paper Sim'}
-          </div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-xs text-terminal-muted">{t.usedMargin}</div>
-          <div className="mt-1 text-lg font-bold font-mono text-amber-500">
-            ₹{(portfolioSummary?.used_margin ?? 0).toLocaleString('en-IN')}
-          </div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-xs text-terminal-muted">{t.accountEquity}</div>
-          <div className="mt-1 text-lg font-bold font-mono text-blue-500">
-            ₹{(portfolioSummary?.account_equity ?? 1000000).toLocaleString('en-IN')}
-          </div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-xs text-terminal-muted">{t.todayPnl}</div>
-          <div
-            className={`mt-1 text-lg font-bold font-mono ${
-              (portfolioSummary?.today_pnl ?? 0) >= 0 ? 'text-emerald-500' : 'text-red-500'
-            }`}
-          >
-            ₹{(portfolioSummary?.today_pnl ?? 0).toLocaleString('en-IN')}
-          </div>
-        </div>
-        <div className="p-3.5 rounded-xl bg-terminal-surface border border-terminal-border">
-          <div className="text-xs text-terminal-muted">{t.openPositions}</div>
-          <div className="mt-1 text-lg font-bold font-mono text-terminal-fg flex items-center justify-between">
-            <span>{openPositions.length}</span>
-            <button onClick={() => setActivePage('positions')} className="text-xs font-sans text-blue-500 hover:underline">
-              Manage →
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid: 5m Chart + Quick Ticket / Signals */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      {/* Row 3: 5m Chart (8 cols) + Quick Order Ticket (4 cols) */}
+      <motion.div variants={fadeUp} className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         <div className="xl:col-span-8 min-w-0">
           <FinancialChart
             symbol={selectedSymbol}
@@ -202,195 +279,279 @@ export const OverviewDashboard: React.FC = () => {
             chartType={chartType}
             onChartTypeChange={setChartType}
             openPositions={openPositions}
-            height={440}
+            height={460}
           />
         </div>
 
         <div className="xl:col-span-4 space-y-4 min-w-0">
-          <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-1.5">
-                <Zap className="w-4 h-4 text-amber-500" /> Quick Order Ticket
-              </h3>
+          <Card
+            title="Quick Order Ticket"
+            icon={<Zap className="w-4 h-4 text-warn" />}
+            actions={
               <div className="flex items-center gap-1.5">
-                <button
+                <Button
+                  size="sm"
+                  variant="secondary"
                   onClick={() => openOrderTicket({ symbol: orderSymbol, side: orderSide })}
-                  className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-semibold"
                 >
-                  Advanced Ticket
-                </button>
-                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-semibold">
+                  Full Ticket
+                </Button>
+                <Badge variant={user?.trading_mode === 'PAPER' ? 'warn' : 'info'}>
                   {user?.trading_mode || 'PAPER'}
-                </span>
+                </Badge>
               </div>
-            </div>
+            }
+          >
+            <div className="space-y-3">
+              <Combobox
+                label="Instrument"
+                mono
+                options={comboboxOptions}
+                value={orderSymbol}
+                onChange={(sym) => {
+                  setOrderSymbol(sym);
+                  const found = ticketOptions.find((o) => o.trading_symbol === sym);
+                  if (found) setOrderQty(found.lot_size);
+                }}
+              />
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setOrderSide('BUY')}
-                className={`py-2 rounded-lg text-xs font-bold ${
-                  orderSide === 'BUY' ? 'bg-emerald-600 text-white' : 'bg-terminal-bg text-terminal-muted border border-terminal-border'
-                }`}
-              >
-                BUY
-              </button>
-              <button
-                onClick={() => setOrderSide('SELL')}
-                className={`py-2 rounded-lg text-xs font-bold ${
-                  orderSide === 'SELL' ? 'bg-red-600 text-white' : 'bg-terminal-bg text-terminal-muted border border-terminal-border'
-                }`}
-              >
-                SELL
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs">
               <div>
-                <label className="text-terminal-muted block mb-1">Instrument</label>
-                <select
-                  value={orderSymbol}
-                  onChange={(e) => {
-                    const sym = e.target.value;
-                    setOrderSymbol(sym);
-                    const found = ticketOptions.find((o) => o.trading_symbol === sym);
-                    if (found) setOrderQty(found.lot_size);
-                  }}
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                >
-                  {ticketOptions.map((o) => (
-                    <option key={o.trading_symbol} value={o.trading_symbol}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-terminal-muted block mb-1">
-                  Quantity {preview?.lot_size > 1 ? `(Lot: ${preview.lot_size})` : ''}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={orderQty}
-                  onChange={(e) => {
-                    const v = Math.max(0, Number(e.target.value));
-                    setOrderQty(maxAllowed > 0 ? Math.min(v, maxAllowed) : v);
-                  }}
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="tp-label">Side (B / S)</span>
+                </div>
+                <SegmentedTabs
+                  layoutId="overview-ticket-side"
+                  fullWidth
+                  size="md"
+                  value={orderSide}
+                  onChange={(v) => setOrderSide(v as 'BUY' | 'SELL')}
+                  options={[
+                    { value: 'BUY', label: 'BUY', tone: 'bull' },
+                    { value: 'SELL', label: 'SELL', tone: 'bear' },
+                  ]}
                 />
-                {preview && (
-                  <div className="mt-1 flex flex-wrap justify-between gap-1 text-[11px] text-terminal-muted">
-                    <span>
-                      Max allowed now: <strong className="text-terminal-fg">{maxAllowed} qty</strong> (limit ₹
-                      {Number(preview.max_capital_exposure).toLocaleString('en-IN')} exposure)
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="tp-label">
+                    Quantity {lotSize > 1 ? `(Lot ${lotSize})` : ''}
+                  </span>
+                  {preview && (
+                    <span className="text-2xs text-terminal-muted tp-num">
+                      Max: <strong className="text-terminal-fg">{maxAllowed}</strong> qty
                     </span>
-                    <span className="font-mono">Est: ₹{Number(preview.estimated_value).toLocaleString('en-IN')}</span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="Decrease lot quantity"
+                    onClick={() => setOrderQty((q) => Math.max(lotSize, q - lotSize))}
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </Button>
+                  <input
+                    type="number"
+                    min={1}
+                    value={orderQty}
+                    onChange={(e) => {
+                      const v = Math.max(0, Number(e.target.value));
+                      setOrderQty(maxAllowed > 0 ? Math.min(v, maxAllowed) : v);
+                    }}
+                    className="h-9 flex-1 rounded-lg bg-terminal-bg border border-terminal-border px-3 text-center tp-num text-sm font-semibold text-terminal-fg"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="Increase lot quantity"
+                    onClick={() =>
+                      setOrderQty((q) =>
+                        maxAllowed > 0 ? Math.min(maxAllowed, q + lotSize) : q + lotSize
+                      )
+                    }
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+
+                {preview && (
+                  <div className="mt-2 p-2.5 rounded-xl bg-terminal-bg border border-terminal-border grid grid-cols-2 gap-2 text-2xs">
+                    <div>
+                      <div className="text-terminal-muted">Estimated Value</div>
+                      <div className="tp-num font-bold text-terminal-fg mt-0.5">{inr(preview.estimated_value)}</div>
+                    </div>
+                    <div>
+                      <div className="text-terminal-muted inline-flex items-center gap-1">
+                        Margin Required
+                        <InfoTooltip text={`Exposure cap: ${inr(preview.max_capital_exposure)}`} />
+                      </div>
+                      <div className="tp-num font-bold text-terminal-fg mt-0.5">{inr(preview.margin_required)}</div>
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
 
-            {preview && !preview.within_limits && preview.blockers?.length > 0 && (
-              <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-[11px] text-red-400 space-y-1">
-                {preview.blockers.map((b: string, idx: number) => (
-                  <div key={idx}>{b}</div>
-                ))}
-              </div>
-            )}
+              {preview && !preview.within_limits && preview.blockers?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5" aria-live="polite">
+                  {preview.blockers.map((b: string, idx: number) => (
+                    <Badge key={idx} variant="bear">
+                      {b}
+                    </Badge>
+                  ))}
+                </div>
+              )}
 
-            <button
-              onClick={placeQuickPaperOrder}
-              disabled={!preview?.within_limits}
-              className={`w-full py-2.5 rounded-lg text-xs font-bold text-white disabled:opacity-40 disabled:cursor-not-allowed ${
-                orderSide === 'BUY' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-red-600 hover:bg-red-500'
-              }`}
-            >
-              Submit {orderSide} ({user?.trading_mode || 'PAPER'})
-            </button>
-            {orderFeedback && (
-              <div className="p-2 rounded bg-terminal-bg border border-terminal-border text-xs text-terminal-fg">
-                {orderFeedback}
-              </div>
-            )}
-          </div>
-
-          <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-terminal-fg flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-blue-500" /> Recent Signals & Alerts
-              </h3>
-              <button onClick={() => setActivePage('alerts')} className="text-xs text-blue-500 hover:underline">
-                View All
-              </button>
-            </div>
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {signals.slice(0, 3).map((s) => (
-                <div key={s.id} className="p-2.5 rounded-lg bg-terminal-bg border border-terminal-border text-xs">
-                  <div className="flex justify-between font-semibold">
-                    <span className={s.action.includes('BUY') ? 'text-emerald-500' : 'text-red-500'}>
-                      {s.action} {s.trading_symbol}
-                    </span>
-                    <span className="text-terminal-muted">{s.status}</span>
-                  </div>
-                  <p className="mt-1 text-terminal-muted line-clamp-2">{s.reason}</p>
-                </div>
-              ))}
-              {alerts.slice(0, 4).map((a) => (
-                <div key={a.id} className="p-2.5 rounded-lg bg-terminal-bg border border-terminal-border text-xs">
-                  <div className="flex justify-between font-semibold">
-                    <span className="text-terminal-fg">{a.title}</span>
-                    <span className="text-[10px] text-amber-500">{a.category}</span>
-                  </div>
-                  <p className="mt-0.5 text-terminal-muted line-clamp-2">{a.message}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Market Depth & Recent Orders Strip */}
-          <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-terminal-fg">Market Depth & Recent Orders ({selectedSymbol})</h3>
-              <button onClick={() => setActivePage('orders')} className="text-blue-500 hover:underline">
-                Order Book →
-              </button>
-            </div>
-            {selQuote && (
-              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-terminal-bg border border-terminal-border font-mono text-[11px]">
-                <div>
-                  <div className="text-[10px] text-emerald-500">Top Bid</div>
-                  <div className="text-terminal-fg font-bold">₹{selQuote.bid_price?.toLocaleString('en-IN') ?? '-'}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[10px] text-red-500">Top Ask</div>
-                  <div className="text-terminal-fg font-bold">₹{selQuote.ask_price?.toLocaleString('en-IN') ?? '-'}</div>
-                </div>
-              </div>
-            )}
-            <div className="space-y-1.5 max-h-36 overflow-y-auto">
-              {recentOrders.slice(0, 4).map((o) => (
-                <div key={o.id} className="flex items-center justify-between p-2 rounded bg-terminal-bg border border-terminal-border font-mono text-[11px]">
-                  <span className="truncate text-terminal-fg">
-                    <strong className={o.transaction_type === 'BUY' ? 'text-emerald-500' : 'text-red-500'}>{o.transaction_type}</strong> {o.trading_symbol} ({o.filled_quantity}/{o.quantity})
+              <Button
+                variant={orderSide === 'BUY' ? 'success' : 'danger'}
+                size="lg"
+                loading={submitting}
+                disabled={!preview?.within_limits || submitting}
+                onClick={placeQuickPaperOrder}
+                className="w-full"
+              >
+                {orderSuccessDraw ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <motion.span
+                      initial={{ scale: 0.5, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ duration: 0.3 }}
+                    >
+                      <Check className="w-4 h-4" />
+                    </motion.span>
+                    Order Filled
                   </span>
-                  <span className="text-[10px] text-amber-500 shrink-0 ml-2">{o.status}</span>
+                ) : (
+                  `Submit ${orderSide} (${user?.trading_mode || 'PAPER'})`
+                )}
+              </Button>
+            </div>
+          </Card>
+
+          {/* Market Depth & Quote Range Card */}
+          {selQuote && (
+            <Card title={`${selectedSymbol} Market Depth`} subtitle={`${selQuote.exchange} · ${selQuote.provider}`}>
+              <div className="space-y-3 text-xs">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-2xs tp-num">
+                    <span className="text-bull font-semibold">Bid: {inr(bidPrice)}</span>
+                    <span className="text-terminal-muted">Spread: {inr(spread)}</span>
+                    <span className="text-bear font-semibold">Ask: {inr(askPrice)}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-terminal-bg border border-terminal-border overflow-hidden flex">
+                    <div className="bg-bull/75 h-full" style={{ width: '50%' }} />
+                    <div className="bg-bear/75 h-full" style={{ width: '50%' }} />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-2xs tp-num text-terminal-muted">
+                    <span>Day Low: {inr(selQuote.low)}</span>
+                    <span>LTP: {inr(selQuote.ltp)}</span>
+                    <span>Day High: {inr(selQuote.high)}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-terminal-bg border border-terminal-border relative overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-bear via-accent to-bull"
+                      style={{ width: `${dayPositionPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1 text-2xs">
+                  <div className="p-2 rounded-lg bg-terminal-bg border border-terminal-border">
+                    <div className="text-terminal-muted">Volume</div>
+                    <div className="tp-num font-semibold text-terminal-fg mt-0.5">
+                      {(selQuote.volume || 0).toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-terminal-bg border border-terminal-border">
+                    <div className="text-terminal-muted">Open Interest</div>
+                    <div className="tp-num font-semibold text-terminal-fg mt-0.5">
+                      {(selQuote.open_interest || 0).toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Card>
+          )}
+        </div>
+      </motion.div>
+
+      {/* Row 4: Signals & Recent Activity Feed */}
+      <motion.div variants={fadeUp} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card
+          title="Recent Signals"
+          icon={<Activity className="w-4 h-4 text-accent" />}
+          actions={
+            <Button variant="ghost" size="sm" onClick={() => setActivePage('algo')}>
+              Algo Console
+            </Button>
+          }
+        >
+          {signals.length === 0 ? (
+            <EmptyState
+              icon={<Activity className="w-5 h-5" />}
+              title="No strategy signals yet"
+              description="Enable a rule or run backtesting to inspect generated signals."
+              action={
+                <Button size="sm" variant="secondary" onClick={() => setActivePage('algo')}>
+                  Open Algo Trading
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {signals.slice(0, 5).map((s) => (
+                <div key={s.id} className="p-2.5 rounded-xl bg-terminal-bg border border-terminal-border text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={cn('font-semibold', s.action.includes('BUY') ? 'text-bull' : 'text-bear')}>
+                      {s.action} · {s.trading_symbol}
+                    </span>
+                    <span className="text-2xs text-terminal-muted tp-num">
+                      {relativeTime(s.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-terminal-muted mt-1 leading-snug">{s.explanation}</p>
                 </div>
               ))}
-              {recentOrders.length === 0 && <div className="text-terminal-muted">No orders placed yet in current mode.</div>}
             </div>
-          </div>
-        </div>
-      </div>
+          )}
+        </Card>
 
-      <div className="p-3 rounded-xl bg-terminal-surface border border-terminal-border flex items-center gap-2 text-xs text-terminal-muted">
-        <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-        <span>
-          {marketStatus?.data_provider === 'YAHOO_FINANCE'
-            ? 'Equity & index prices shown above are collected via YAHOO_FINANCE public exchange charts (last session / intraday). Option chain contracts & Greeks remain simulated/theoretical until an authorized broker data feed is active.'
-            : 'Market quotes shown above come from the clearly labeled Historical Replay simulation feed until Live Sync or an authorized broker API is configured.'}{' '}
-          Technical indicators and patterns are analytical tools, not guaranteed predictors.
-        </span>
-      </div>
-    </div>
+        <Card
+          title="Recent Alerts & Executions"
+          actions={
+            <Button variant="ghost" size="sm" onClick={() => setActivePage('alerts')}>
+              View All
+            </Button>
+          }
+        >
+          {alerts.length === 0 ? (
+            <EmptyState
+              icon={<Zap className="w-5 h-5" />}
+              title="No recent notifications"
+              description="Order fills, risk triggers, and price alerts appear here."
+            />
+          ) : (
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {alerts.slice(0, 5).map((a) => (
+                <div key={a.id} className="p-2.5 rounded-xl bg-terminal-bg border border-terminal-border text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-terminal-fg truncate">{a.title}</span>
+                    <span className="text-2xs text-terminal-muted shrink-0">
+                      {relativeTime(a.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-terminal-muted mt-0.5 truncate">{a.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </motion.div>
+    </motion.div>
   );
 };
