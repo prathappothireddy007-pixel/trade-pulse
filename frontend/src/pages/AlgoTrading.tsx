@@ -151,21 +151,23 @@ export const AlgoTrading: React.FC = () => {
         }
         actions={
           <div className="flex flex-wrap gap-2">
-            {systemHealth?.allow_live_trading && (
-              <Button
-                variant="danger"
-                onClick={async () => {
-                  try {
-                    await changeTradingMode('AUTO_LIVE', true);
-                    toast.success('Automated Live Trading activated.');
-                  } catch (err: any) {
-                    toast.error(err.message || 'Cannot activate Automated Live Trading.');
-                  }
-                }}
-              >
-                Activate Auto Live
-              </Button>
-            )}
+            <Button
+              variant="danger"
+              onClick={async () => {
+                if (!systemHealth?.allow_live_trading) {
+                  toast.info('Automated Live Trading is currently paused on this server. Paper Trading remains active.');
+                  return;
+                }
+                try {
+                  await changeTradingMode('AUTO_LIVE', true);
+                  toast.success('Automated Live Trading activated.');
+                } catch (err: any) {
+                  toast.error(err.message || 'Cannot activate Automated Live Trading.');
+                }
+              }}
+            >
+              Activate Auto Live
+            </Button>
             <Button
               variant="secondary"
               onClick={async () => {

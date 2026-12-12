@@ -102,7 +102,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
     }
     try {
       await changeTradingMode(newMode, targetLive);
-      toast.info(`Switched to ${newMode.replace('_', ' ')} mode`);
+      toast.success(`Switched to ${newMode.replace('_', ' ')} mode`);
     } catch (err: any) {
       toast.error(err.message || 'Cannot switch trading mode.');
     }
@@ -208,12 +208,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenPalette }) => {
           >
             <option value="OBSERVATION" className="bg-terminal-surface text-terminal-fg">Observation</option>
             <option value="PAPER" className="bg-terminal-surface text-terminal-fg">Paper Trading</option>
-            {(allowLive || isLiveMode) && (
-              <>
-                <option value="MANUAL_LIVE" className="bg-terminal-surface text-terminal-fg">Manual Live</option>
-                <option value="AUTO_LIVE" className="bg-terminal-surface text-terminal-fg">Auto Live</option>
-              </>
-            )}
+            <option value="MANUAL_LIVE" className="bg-terminal-surface text-terminal-fg">Manual Live</option>
+            <option value="AUTO_LIVE" className="bg-terminal-surface text-terminal-fg">Auto Live</option>
           </select>
 
           <button
