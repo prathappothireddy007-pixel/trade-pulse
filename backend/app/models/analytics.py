@@ -13,8 +13,10 @@ class BrokerConnection(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    broker_name: Mapped[str] = mapped_column(String(48), nullable=False)  # SIMULATED | ZERODHA_KITE | ANGEL_ONE | UPSTOX | DHAN | FYERS
+    broker_name: Mapped[str] = mapped_column(String(48), nullable=False)  # SIMULATED | ZERODHA_KITE | ANGEL_ONE | UPSTOX | DHAN | FYERS | GROWW
     display_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    connection_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="INDIVIDUAL")  # PLATFORM_OAUTH | INDIVIDUAL
+    account_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     client_id: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     encrypted_credentials: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="DISABLED")  # CONNECTED | DISABLED | EXPIRED | ERROR
@@ -26,7 +28,9 @@ class BrokerConnection(Base):
     sandbox_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     permissions_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    authorized_segments_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     account_funds_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    synced_snapshot_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     last_reconciled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     api_rate_limit_per_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
     last_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

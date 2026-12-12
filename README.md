@@ -125,16 +125,23 @@ TradePulse Pro ships in **Paper Trading Mode** with a built-in `SimulatedBrokerA
 
 ---
 
-## Live Broker Connection & SEBI Compliance Checklist
+## Live Broker Connection & Multi-User Deployment Architecture
 
-To enable `MANUAL_LIVE` or `AUTO_LIVE` execution on your personal brokerage account:
+TradePulse Pro operates as a **multi-user trading platform** supporting both approved Partner/Multi-User OAuth flows (where the platform developer does not use a personal trading account) and strictly isolated **Individual Account Connections**:
 
-1. **Select & Configure a Supported Broker (`DHAN`, `ZERODHA_KITE`, `ANGEL_ONE`, `UPSTOX`, `FYERS`):**
-   - Open **Broker Connections**, enter your Client ID, API Key/Secret or daily Access Token, Static IPv4 address, and SEBI Algo ID (`99999` default below 10 orders/sec).
-   - Never enter login PINs or TOTP secrets into automated forms; complete daily OAuth/2FA login on the official broker portal.
-2. **SEBI / Exchange Prerequisites (SEBI Retail Algo Circular 2025/2026):**
-   - Whitelist a dedicated **Static IPv4** in your broker developer portal (note: standard Vercel serverless outbound IPs are dynamic; deploy the backend on a fixed-IP VPS/container or egress proxy when routing real broker orders).
-   - Keep automated order rates within the 10 orders/second threshold unless registered with your exchange via your broker.
-3. **Authorize Live Trading in Backend Environment & Risk Management:**
-   - Save and confirm your **Risk Management** limits (`Confirm Risk Limits Reviewed for Live Mode`).
-   - Set `ALLOW_LIVE_TRADING=true` in your backend `.env` / deployment environment only after completing all Pre-Live Activation Checklist checks (`Broker Auth`, `API Permissions`, `Static IP & Algo ID`, `Synced Funds`, `Healthy Reconciliation`, and backtested strategy for `AUTO_LIVE`).
+1. **Persistent Backend Worker & Static IPv4 (Mandatory for Continuous Live Automation):**
+   - **Vercel (`vercel.json`)** cleanly hosts the React SPA, REST APIs, and OAuth callbacks (`/api/brokers/callback/*`), backed by **Neon PostgreSQL**.
+   - However, under **SEBI Circular `SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013`**, Indian brokers require a **dedicated Static IPv4** and continuous WebSocket/5-minute bar execution for real-money order routing.
+   - To run continuous multi-user automated execution without serverless timeouts or dynamic outbound IPs:
+     1. Deploy the `backend/` service using `docker-compose.yml` (or `uvicorn app.main:app`) on a persistent cloud VM/VPS in Mumbai (`ap-south-1`) with a reserved **Static IPv4** address.
+     2. Point `DATABASE_URL`, `JWT_SECRET_KEY`, `ENCRYPTION_KEY`, and optional `REDIS_URL` to the shared production PostgreSQL/Redis instance.
+     3. Point `VITE_API_BASE_URL` (for standalone frontend/APK) or Vercel rewrites to your persistent fixed-IP backend when enabling `ALLOW_LIVE_TRADING=true`.
+2. **Multi-User Broker Integration Matrix:**
+   - **Angel One (SmartAPI):** Developer signup (`smartapi.angelone.in`) does not require an Angel One Demat account; supports Publisher OAuth redirect (`/publisher-login`) + Individual setup.
+   - **Dhan (DhanHQ v2):** True multi-user Partner OAuth consent (`/partner/generate-consent` -> `/partner/consume-consent`) available once onboarded as a Dhan Partner (`api@dhan.co`, no personal Demat needed) + Individual token mode.
+   - **Zerodha (Kite Connect v3):** Multi-user apps require formal commercial/compliance partnership approval (`kiteconnect@zerodha.com`); Individual traders can connect privately using their own Kite Personal (`₹0/mo`) or Connect (`₹500/mo`) app via OAuth.
+   - **Fyers (API v3):** Requires Third-Party App classification (`api-support@fyers.in`) for multi-user OAuth; Individual traders can connect privately with their own App ID & Secret.
+   - **Upstox (API v2):** Requires active Upstox account for app registration and formal Business/Partner approval for public multi-user onboarding; Individual traders can connect privately via OAuth2.
+   - **Groww (Trade API):** Single-account API only (`groww.in/trade-api`); Individual Groww traders connect their own personal bearer token strictly isolated to their account.
+3. **Authorize Live Trading Only After Verification:**
+   - Confirm **Risk Management** limits (`Confirm Risk Limits Reviewed for Live Mode`), verify broker session & Static IPv4 compliance, and set `ALLOW_LIVE_TRADING=true` on the persistent fixed-IP backend only when all Pre-Live Activation Checklist checks pass.

@@ -19,6 +19,7 @@ import { LeftSidebar } from './components/layout/LeftSidebar';
 import { EmergencyBar } from './components/layout/EmergencyBar';
 import { OnboardingModal } from './components/common/OnboardingModal';
 import { AssistantDrawer } from './components/common/AssistantDrawer';
+import { BrokerLogo } from './components/common/BrokerLogo';
 import { OrderTicketModal } from './components/trading/OrderTicketModal';
 import { PreLiveModal } from './components/trading/PreLiveModal';
 
@@ -222,7 +223,7 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
             </div>
 
             <p className="text-terminal-muted leading-relaxed">
-              Select your broker below to sign in on their official website using your broker login and OTP/2FA. TradePulse Pro never asks for your broker password or PIN.
+              Select your existing broker below. Where partner login is active, you sign in directly on your broker&apos;s official page with OTP/2FA. For individual-setup brokers, sign into TradePulse first to connect your own private brokerage account in <strong>Trading Accounts</strong>.
             </p>
 
             {catalogLoading ? (
@@ -231,31 +232,53 @@ const LoginView: React.FC<LoginViewProps> = ({ initialNotice, initialError }) =>
               <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
                 {catalog.map((b) => (
                   <div key={b.broker_name} className="p-3 rounded-xl bg-terminal-bg border border-terminal-border flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="font-bold text-sm text-terminal-fg flex items-center gap-2">
-                        <span>{b.display_name}</span>
-                        {b.is_ready_for_traders ? (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold">Ready</span>
-                        ) : (
-                          <span className="px-1.5 py-0.5 rounded bg-terminal-card text-terminal-muted text-[10px]">Admin Setup Needed</span>
-                        )}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <BrokerLogo brokerName={b.broker_name} size="sm" />
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-terminal-fg flex flex-wrap items-center gap-2">
+                          <span>{b.display_name}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                              b.can_platform_oauth
+                                ? 'bg-emerald-500/15 text-emerald-500'
+                                : b.individual_setup_supported
+                                ? 'bg-violet-500/15 text-violet-400'
+                                : 'bg-amber-500/15 text-amber-400'
+                            }`}
+                          >
+                            {b.status_label}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-blue-400">{b.trader_auth_label}</div>
+                        <div className="text-[11px] text-terminal-muted mt-0.5 line-clamp-2">{b.status_summary}</div>
                       </div>
-                      <div className="text-[11px] text-blue-400">{b.trader_auth_label}</div>
-                      <div className="text-[11px] text-terminal-muted mt-0.5">{b.status_summary}</div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={!b.is_ready_for_traders || connectingBroker === b.broker_name}
-                      onClick={() => connectWithBroker(b.broker_name)}
-                      className={`shrink-0 px-3 py-2 rounded-lg font-semibold flex items-center gap-1 ${
-                        b.is_ready_for_traders
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                          : 'bg-terminal-card text-terminal-muted border border-terminal-border cursor-not-allowed'
-                      }`}
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      {connectingBroker === b.broker_name ? 'Redirecting...' : 'Sign In'}
-                    </button>
+                    {b.can_platform_oauth ? (
+                      <button
+                        type="button"
+                        disabled={connectingBroker === b.broker_name}
+                        onClick={() => connectWithBroker(b.broker_name)}
+                        className="shrink-0 px-3 py-2 rounded-lg font-semibold flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        {connectingBroker === b.broker_name ? 'Redirecting...' : 'Connect Account'}
+                      </button>
+                    ) : b.individual_setup_supported ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInfoMsg(`Sign in or create a free TradePulse account below, then open Trading Accounts to connect your personal ${b.display_name} account privately.`);
+                          setView('login');
+                        }}
+                        className="shrink-0 px-3 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 text-white text-[11px]"
+                      >
+                        Individual Setup
+                      </button>
+                    ) : (
+                      <span className="shrink-0 px-2.5 py-1.5 rounded-lg bg-terminal-card text-terminal-muted border border-terminal-border text-[11px]">
+                        Awaiting Approval
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

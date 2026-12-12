@@ -20,9 +20,14 @@ import { useAppStore } from '../store/useAppStore';
 interface WizardBroker {
   broker_name: string;
   display_name: string;
+  technical_name?: string;
   auth_method: string;
   oauth_supported: boolean;
   supports_sandbox: boolean;
+  multi_user_supported: boolean;
+  multi_user_mode: string;
+  developer_demat_required: boolean;
+  partner_approval_notes: string;
   docs_url: string;
   developer_portal_url: string;
   api_cost_summary: string;
@@ -59,7 +64,8 @@ export const AdminSetup: React.FC = () => {
   // Step 2: Credentials form
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
-  const [clientId, setClientId] = useState('');
+  const [partnerId, setPartnerId] = useState('');
+  const [partnerSecret, setPartnerSecret] = useState('');
   const [redirectUri, setRedirectUri] = useState('');
   const [sandboxMode, setSandboxMode] = useState(false);
 
@@ -147,13 +153,16 @@ export const AdminSetup: React.FC = () => {
         body: JSON.stringify({
           api_key: apiKey,
           api_secret: apiSecret,
-          client_id: clientId,
+          partner_id: partnerId,
+          partner_secret: partnerSecret,
           redirect_uri: redirectUri,
           sandbox_mode: sandboxMode,
         }),
       });
       setApiKey('');
       setApiSecret('');
+      setPartnerId('');
+      setPartnerSecret('');
       setBrokers((prev) => prev.map((b) => (b.broker_name === updated.broker_name ? updated : b)));
       setMsg({ ok: true, text: 'Step 2 complete: App credentials validated & encrypted with Fernet at rest.' });
       setStep(3);
@@ -373,9 +382,21 @@ export const AdminSetup: React.FC = () => {
               <div className="space-y-3">
                 <h3 className="text-sm font-semibold text-terminal-fg">Step 1: Verify Official API Docs, Registration &amp; Costs</h3>
                 <p className="text-terminal-muted leading-relaxed">
-                  Review the broker&apos;s developer app requirements before registering an API application. TradePulse Pro uses official broker authentication rather than scraping or storing customer passwords/PINs.
+                  Review the broker&apos;s multi-user / partner requirements. TradePulse Pro uses official OAuth partner flows where supported so the platform developer does not use personal trading accounts for end-users.
                 </p>
                 <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${current.developer_demat_required ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-500'}`}>
+                      {current.developer_demat_required ? 'Developer Demat Account Required by Broker' : 'No Personal Trading Account Required from Developer'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-terminal-card border border-terminal-border text-terminal-fg">
+                      {current.multi_user_mode}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-terminal-muted">Multi-User / Partner Model:</span>{' '}
+                    <span className="text-terminal-fg">{current.partner_approval_notes}</span>
+                  </div>
                   <div>
                     <span className="text-terminal-muted">API Pricing &amp; Tariff:</span>{' '}
                     <span className="text-terminal-fg">{current.api_cost_summary}</span>
@@ -422,10 +443,16 @@ export const AdminSetup: React.FC = () => {
 
             {step === 2 && (
               <form onSubmit={runStep2Credentials} className="space-y-3">
-                <h3 className="text-sm font-semibold text-terminal-fg">Step 2: Configure App Registration &amp; Official Redirect URL</h3>
+                <h3 className="text-sm font-semibold text-terminal-fg">Step 2: Configure Platform / Partner Credentials &amp; Redirect URL</h3>
+                {!current.multi_user_supported ? (
+                  <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-400">
+                    {current.display_name} only supports per-user Individual Account connections (each trader connects their own private token in Trading Accounts). Shared platform registration is disabled for this broker.
+                  </div>
+                ) : (
+                  <>
                 <div className="p-3 rounded-lg bg-terminal-bg border border-terminal-border space-y-1.5">
                   <div className="text-[11px] text-terminal-muted">
-                    Paste this exact Callback / Redirect URL into your {current.display_name} Developer App Console:
+                    Paste this exact Callback / Redirect URL into your {current.display_name} Partner / Developer App Console:
                   </div>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 px-2.5 py-1.5 rounded bg-terminal-surface border border-terminal-border font-mono text-[11px] text-blue-400 break-all">
@@ -442,39 +469,56 @@ export const AdminSetup: React.FC = () => {
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-terminal-muted block mb-1">API Key / App ID *</label>
-                    <input
-                      type="password"
-                      required
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={current.api_key_masked ? `Saved: ${current.api_key_masked}` : 'Enter broker API Key / App ID'}
-                      className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-terminal-muted block mb-1">API Secret / App Secret</label>
-                    <input
-                      type="password"
-                      required={current.required_fields.includes('api_secret')}
-                      value={apiSecret}
-                      onChange={(e) => setApiSecret(e.target.value)}
-                      placeholder="Stored encrypted via Fernet"
-                      className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                    />
-                  </div>
-                  {current.broker_name === 'DHAN' && (
-                    <div>
-                      <label className="text-terminal-muted block mb-1">Registered Dhan Client ID *</label>
-                      <input
-                        required
-                        value={clientId}
-                        onChange={(e) => setClientId(e.target.value)}
-                        placeholder="e.g. 1100001234"
-                        className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
-                      />
-                    </div>
+                  {current.broker_name === 'DHAN' ? (
+                    <>
+                      <div>
+                        <label className="text-terminal-muted block mb-1">Dhan Partner ID (from api@dhan.co) *</label>
+                        <input
+                          type="password"
+                          required
+                          value={partnerId}
+                          onChange={(e) => setPartnerId(e.target.value)}
+                          placeholder={current.api_key_masked ? `Saved: ${current.api_key_masked}` : 'Issued Partner ID (no Demat required)'}
+                          className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-terminal-muted block mb-1">Dhan Partner Secret *</label>
+                        <input
+                          type="password"
+                          required
+                          value={partnerSecret}
+                          onChange={(e) => setPartnerSecret(e.target.value)}
+                          placeholder="Stored encrypted via Fernet"
+                          className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="text-terminal-muted block mb-1">Platform API Key / App ID *</label>
+                        <input
+                          type="password"
+                          required
+                          value={apiKey}
+                          onChange={(e) => setApiKey(e.target.value)}
+                          placeholder={current.api_key_masked ? `Saved: ${current.api_key_masked}` : 'Enter partner/platform API Key'}
+                          className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-terminal-muted block mb-1">Platform API Secret / App Secret</label>
+                        <input
+                          type="password"
+                          required={current.required_fields.includes('api_secret')}
+                          value={apiSecret}
+                          onChange={(e) => setApiSecret(e.target.value)}
+                          placeholder="Stored encrypted via Fernet"
+                          className="w-full px-3 py-2 rounded bg-terminal-bg border border-terminal-border text-terminal-fg font-mono"
+                        />
+                      </div>
+                    </>
                   )}
                   <div>
                     <label className="text-terminal-muted block mb-1">Registered Redirect URL</label>
@@ -494,8 +538,10 @@ export const AdminSetup: React.FC = () => {
                 )}
 
                 <button type="submit" className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">
-                  Encrypt Credentials &amp; Save Authorization Flow
+                  Encrypt Platform Credentials &amp; Save
                 </button>
+                  </>
+                )}
               </form>
             )}
 
@@ -721,6 +767,13 @@ export const AdminSetup: React.FC = () => {
                 <RefreshCw className="w-3.5 h-3.5" /> Refresh Diagnostics
               </button>
             </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2">
+            <h3 className="text-sm font-semibold text-terminal-fg">Deployment &amp; Static Outgoing IP Architecture (SEBI Requirement)</h3>
+            <p className="text-terminal-muted leading-relaxed">
+              Vercel Serverless cleanly serves the React UI, Postgres API, and OAuth callbacks (`/api/brokers/callback/*`), but Vercel functions use dynamic IPs and short timeouts. Under SEBI Circular `SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013`, Indian brokers require a **dedicated Static IPv4** and continuous WebSocket/background execution for automated live orders. For multi-user Automated Live Trading, run the FastAPI backend + `trading_worker` on a persistent Docker VPS / cloud VM in Mumbai (`ap-south-1`) with a reserved Elastic Static IPv4 pointed at the same Neon PostgreSQL database.
+            </p>
           </div>
 
           <div className="p-4 rounded-xl bg-terminal-surface border border-terminal-border space-y-2">

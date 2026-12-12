@@ -34,6 +34,7 @@ BROKER_API_PING_URLS = {
     "UPSTOX": "https://api.upstox.com/v2/",
     "FYERS": "https://api-t1.fyers.in/api/v3/",
     "ANGEL_ONE": "https://apiconnect.angelbroking.com/",
+    "GROWW": "https://api.groww.in/",
 }
 
 
@@ -59,9 +60,14 @@ def _serialize_wizard_broker(bname: str, cfg: Optional[BrokerAppConfig], default
     return {
         "broker_name": bname,
         "display_name": meta["name"],
+        "technical_name": meta.get("technical_name", meta["name"]),
         "auth_method": meta["auth_method"],
         "oauth_supported": bool(meta.get("oauth_supported", False)),
         "supports_sandbox": bool(meta.get("supports_sandbox", False)),
+        "multi_user_supported": bool(meta.get("multi_user_supported", False)),
+        "multi_user_mode": meta.get("multi_user_mode", "INDIVIDUAL_ONLY"),
+        "developer_demat_required": bool(meta.get("developer_demat_required", True)),
+        "partner_approval_notes": meta.get("partner_approval_notes", ""),
         "docs_url": meta.get("docs_url", ""),
         "developer_portal_url": meta.get("developer_portal_url", ""),
         "api_cost_summary": meta.get("api_cost_summary", ""),
@@ -174,8 +180,10 @@ def verify_broker_docs(
 
 
 class AdminCredentialsReq(BaseModel):
-    api_key: str
+    api_key: str = ""
     api_secret: str = ""
+    partner_id: str = ""
+    partner_secret: str = ""
     client_id: str = ""
     redirect_uri: str = ""
     sandbox_mode: bool = False
@@ -193,31 +201,48 @@ def save_broker_app_credentials(
     cfg = _get_or_create_app_cfg(db, bname, admin_user.id)
     meta = SUPPORTED_BROKERS[bname]
 
+    if not meta.get("multi_user_supported"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{meta['name']} only supports individual trader account connections, not shared platform OAuth apps.",
+        )
+
     clean_key = req.api_key.strip()
     clean_secret = req.api_secret.strip()
+    clean_pid = req.partner_id.strip()
+    clean_psec = req.partner_secret.strip()
     clean_cid = sanitize_text(req.client_id)
     default_callback = f"{_backend_base_url(request)}/api/brokers/callback/{bname}"
     clean_redir = (req.redirect_uri or "").strip() or default_callback
 
-    if not clean_key or len(clean_key) < 4:
-        raise HTTPException(status_code=400, detail="Valid API Key / App ID (at least 4 characters) is required.")
-    if "api_secret" in meta.get("required_fields", []) and (not clean_secret or len(clean_secret) < 4):
-        raise HTTPException(status_code=400, detail=f"{meta['name']} requires an API Secret / App Secret.")
-    if bname == "DHAN" and not clean_cid:
-        raise HTTPException(status_code=400, detail="DhanHQ setup requires the registered Dhan Client ID.")
+    if bname == "DHAN":
+        if not (clean_pid and clean_psec) and not (clean_key and clean_secret and clean_cid):
+            raise HTTPException(
+                status_code=400,
+                detail="Dhan multi-user setup requires approved Dhan Partner ID & Partner Secret (no personal Demat account needed).",
+            )
+    else:
+        if not clean_key or len(clean_key) < 4:
+            raise HTTPException(status_code=400, detail="Valid API Key / App ID (at least 4 characters) is required.")
+        if "api_secret" in meta.get("required_fields", []) and (not clean_secret or len(clean_secret) < 4):
+            raise HTTPException(status_code=400, detail=f"{meta['name']} requires an API Secret / App Secret.")
+
     if not (clean_redir.startswith("https://") or clean_redir.startswith("http://")):
         raise HTTPException(status_code=400, detail="Redirect URL must start with https:// or http://.")
 
+    primary_id = clean_pid or clean_key
     creds_payload = {
         "api_key": clean_key,
         "app_id": clean_key,
         "api_secret": clean_secret,
         "secret_key": clean_secret,
+        "partner_id": clean_pid,
+        "partner_secret": clean_psec,
         "client_id": clean_cid,
         "redirect_uri": clean_redir,
     }
     cfg.encrypted_app_credentials = vault.encrypt_json(creds_payload)
-    cfg.api_key_masked = mask_secret(clean_key)
+    cfg.api_key_masked = mask_secret(primary_id)
     cfg.redirect_uri = clean_redir
     cfg.sandbox_mode = bool(req.sandbox_mode and meta.get("supports_sandbox", False))
     cfg.credentials_validated = True
